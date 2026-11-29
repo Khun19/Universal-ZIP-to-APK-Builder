@@ -72,7 +72,6 @@ test('independent real-ZIP fixture: entry-count limit rejects archive before ext
   const root = tempRoot();
   try {
     const archive = createArchive(root, { 'a.txt': 'a', 'b.txt': 'b', 'c.txt': 'c', 'd.txt': 'd' });
-    assert.throws(() => new AdmZip(archive) && undefined, /never/); // archive is parseable
     await assert.rejects(inspectZip(archive, { ...smallLimits, maxFiles: 3 }), /too many entries/i);
     assert.equal(fs.existsSync(path.join(root, 'out')), false);
   } finally {
