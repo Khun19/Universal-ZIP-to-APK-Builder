@@ -116,48 +116,37 @@ jobs:
           set -euo pipefail
           mkdir -p source-prep
           unzip -q rz-studio-source.zip -d source-prep
-          SETTINGS_COUNT="$(find source-prep -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print | wc -l)"
+          SETTINGS_COUNT="$(find source-prep -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print | wc -l)"
           if [[ "$SETTINGS_COUNT" -ne 1 ]]; then
             echo "Expected exactly one Gradle settings file; found $SETTINGS_COUNT" >&2
-            find source-prep -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print
             exit 1
           fi
-          SETTINGS_FILE="$(find source-prep -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          SETTINGS_FILE="$(find source-prep -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit)"
           PROJECT_ROOT="$(dirname "$SETTINGS_FILE")"
           if [[ ! -f "$PROJECT_ROOT/gradlew" || ! -f "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar" ]]; then
-            echo "Source ZIP lacks a complete Gradle Wrapper; bootstrapping with pinned Gradle $GRADLE_VERSION."
             gradle -p "$PROJECT_ROOT" wrapper --gradle-version "$GRADLE_VERSION" --distribution-type bin
           fi
           test -s "$PROJECT_ROOT/gradlew"
           test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar"
           test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties"
           chmod +x "$PROJECT_ROOT/gradlew"
-          WRAPPER_VERSION="$(sed -n 's/^distributionUrl=.*gradle-\([0-9][0-9.]*\)-bin\.zip.*/\1/p' "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties" | tail -n 1)"
+          WRAPPER_VERSION="$(sed -n 's/^distributionUrl=.*gradle-\\([0-9][0-9.]*\\)-bin\\.zip.*/\\1/p' "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties" | tail -n 1)"
           test -n "$WRAPPER_VERSION"
-          printf 'project_root=%s\nwrapper_gradle_version=%s\nwrapper_source=CI-generated-or-verified\n' "$PROJECT_ROOT" "$WRAPPER_VERSION" > .ci-evidence/wrapper-bootstrap.txt
-          printf '%s\n' "$WRAPPER_VERSION" > .ci-evidence/actual-gradle-version.txt
-          (
-            cd source-prep
-            zip -qr ../rz-studio-source-prepared.zip "$(basename "$PROJECT_ROOT")"
-          )
+          printf 'project_root=%s\\nwrapper_gradle_version=%s\\n' "$PROJECT_ROOT" "$WRAPPER_VERSION" > .ci-evidence/wrapper-bootstrap.txt
+          printf '%s\\n' "$WRAPPER_VERSION" > .ci-evidence/actual-gradle-version.txt
+          (cd source-prep && zip -qr ../rz-studio-source-prepared.zip "$(basename "$PROJECT_ROOT")")
           mv rz-studio-source-prepared.zip rz-studio-source.zip
           unzip -t rz-studio-source.zip | tee .ci-evidence/prepared-source-zip-integrity.txt
           sha256sum rz-studio-source.zip | tee .ci-evidence/prepared-source-zip.sha256
           unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradlew$'
-          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradle/wrapper/gradle-wrapper\.jar$'
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradle/wrapper/gradle-wrapper\\.jar$'
 
       - name: Create ephemeral debug signing key
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.android"
-          keytool -genkeypair -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           chmod 600 "$HOME/.android/debug.keystore"
           test -s "$HOME/.android/debug.keystore"
 
@@ -186,11 +175,11 @@ jobs:
           unzip -t "$APK" | tee .ci-evidence/apk-zip-integrity.txt
           unzip -Z1 "$APK" | grep -qx 'AndroidManifest.xml'
           aapt dump badging "$APK" | tee .ci-evidence/apk-badging.txt
-          PACKAGE_ID="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" .ci-evidence/apk-badging.txt | head -n 1)"
+          PACKAGE_ID="$(sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" .ci-evidence/apk-badging.txt | head -n 1)"
           test "$PACKAGE_ID" = "$EXPECTED_PACKAGE_ID"
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
           APK_SIZE="$(stat -c '%s' "$APK")"
-          printf '%s  %s\n' "$APK_SHA256" "$APK" > .ci-evidence/apk.sha256
+          printf '%s  %s\\n' "$APK_SHA256" "$APK" > .ci-evidence/apk.sha256
           echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
           echo "package_id=$PACKAGE_ID" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
@@ -211,7 +200,7 @@ jobs:
               "workflow_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "source_zip_sha256": Path(".ci-evidence/source-zip.sha256").read_text().split()[0],
               "prepared_source_zip_sha256": Path(".ci-evidence/prepared-source-zip.sha256").read_text().split()[0],
-              "application_id": os.environ["PACKAGE_ID"],
+              "application_id": os.environ["EXPECTED_PACKAGE_ID"],
               "apk_path": os.environ["APK_PATH"],
               "apk_size_bytes": int(os.environ["APK_SIZE"]),
               "apk_sha256": os.environ["APK_SHA256"],
@@ -223,13 +212,13 @@ jobs:
               "package_id_validation": "PASS",
               "device_install_runtime_acceptance": "NOT_RUN"
           }
-          Path(".ci-evidence/builder-apk-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+          Path(".ci-evidence/builder-apk-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\\n")
           PY
 
       - name: Upload Builder APK and evidence
         uses: actions/upload-artifact@v4
         with:
-          name: rz-studio-v2-builder-apk-\${{ inputs.source_sha }}
+          name: rz-studio-v2-builder-apk
           path: |
             output/*.apk
             .ci-evidence/
