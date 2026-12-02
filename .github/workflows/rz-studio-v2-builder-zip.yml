@@ -1,0 +1,196 @@
+name: Build RZ Studio V2 through Universal ZIP-to-APK Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact commit SHA from Khun19/RZ-Studio-V2
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rz-studio-builder-zip-${{ inputs.source_sha }}
+  cancel-in-progress: false
+
+jobs:
+  builder-zip-to-apk:
+    name: Secure ZIP extraction and Builder native-gradle build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SOURCE_REPOSITORY: Khun19/RZ-Studio-V2
+      EXPECTED_PACKAGE_ID: com.aistudio.rzaisinging.kxpqzm
+      ANDROID_API: '36'
+      ANDROID_BUILD_TOOLS: '36.0.0'
+      GRADLE_VERSION: '9.3.1'
+      BUILD_TIMEOUT_MS: '3600000'
+    steps:
+      - name: Validate exact source SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "${{ inputs.source_sha }}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "source_sha must be a full 40-character lowercase Git commit SHA" >&2
+            exit 1
+          fi
+          echo "SOURCE_SHA=${{ inputs.source_sha }}" >> "$GITHUB_ENV"
+
+      - name: Checkout Builder at workflow revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download exact RZ Studio source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-evidence
+          SOURCE_URL="https://codeload.github.com/${SOURCE_REPOSITORY}/legacy.zip/${SOURCE_SHA}"
+          curl --fail --location --retry 3 --retry-delay 2 "$SOURCE_URL" -o rz-studio-source.zip
+          test -s rz-studio-source.zip
+          unzip -t rz-studio-source.zip | tee .ci-evidence/source-zip-integrity.txt
+          sha256sum rz-studio-source.zip | tee .ci-evidence/source-zip.sha256
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)settings\.gradle\.kts?$'
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)app/build\.gradle\.kts?$'
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)app/src/main/AndroidManifest\.xml$'
+          if unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)(debug\.keystore|local\.properties)$'; then
+            echo "Source archive unexpectedly contains local signing or SDK configuration" >&2
+            exit 1
+          fi
+          printf '%s\n' "$SOURCE_URL" > .ci-evidence/source-archive-url.txt
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.13.0'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.23.0
+
+      - name: Setup pinned system Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          accept-android-sdk-licenses: true
+          packages: platform-tools
+
+      - name: Install Android platform and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platforms;android-${ANDROID_API}" "build-tools;${ANDROID_BUILD_TOOLS}" "platform-tools"
+          sdkmanager --list_installed | tee .ci-evidence/android-sdk-installed.txt
+          {
+            echo "$ANDROID_HOME/platform-tools"
+            echo "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+            echo "$ANDROID_HOME/cmdline-tools/latest/bin"
+          } >> "$GITHUB_PATH"
+          java -version
+          node --version
+          pnpm --version
+          gradle --version
+          adb version
+          aapt version
+
+      - name: Create ephemeral debug signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v             -keystore "$HOME/.android/debug.keystore"             -storepass android             -alias androiddebugkey             -keypass android             -keyalg RSA -keysize 2048 -validity 10000             -dname "CN=Android Debug,O=Android,C=US"
+          chmod 600 "$HOME/.android/debug.keystore"
+          test -s "$HOME/.android/debug.keystore"
+          echo "Ephemeral CI debug keystore generated outside the source archive."
+
+      - name: Install Builder dependencies
+        run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+
+      - name: Build source ZIP using the real Builder CLI
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm exec tsx lib/cli.ts rz-studio-source.zip 2>&1 | tee .ci-evidence/builder-cli.log
+
+      - name: Validate APK identity and write provenance
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find output -maxdepth 1 -type f -name '*.apk' -print | sort)
+          if [[ "${#APKS[@]}" -ne 1 ]]; then
+            echo "Expected exactly one Builder APK, found ${#APKS[@]}" >&2
+            printf '%s\n' "${APKS[@]}"
+            exit 1
+          fi
+          APK="${APKS[0]}"
+          test -s "$APK"
+          unzip -t "$APK" | tee .ci-evidence/apk-zip-integrity.txt
+          unzip -Z1 "$APK" | grep -qx 'AndroidManifest.xml'
+          aapt dump badging "$APK" | tee .ci-evidence/apk-badging.txt
+          PACKAGE_ID="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" .ci-evidence/apk-badging.txt | head -n 1)"
+          test "$PACKAGE_ID" = "$EXPECTED_PACKAGE_ID"
+          APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          APK_SIZE="$(stat -c '%s' "$APK")"
+          printf '%s  %s\n' "$APK_SHA256" "$APK" > .ci-evidence/apk.sha256
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+          echo "package_id=$PACKAGE_ID" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          record = {
+              "schema_version": 1,
+              "evidence_type": "universal-zip-to-apk-builder-native-gradle",
+              "builder_repository": os.environ["GITHUB_REPOSITORY"],
+              "builder_commit_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "source_repository": os.environ["SOURCE_REPOSITORY"],
+              "source_commit_sha": os.environ["SOURCE_SHA"],
+              "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+              "workflow_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "source_zip_sha256": Path(".ci-evidence/source-zip.sha256").read_text().split()[0],
+              "application_id": os.environ["PACKAGE_ID"],
+              "apk_path": os.environ["APK_PATH"],
+              "apk_size_bytes": int(os.environ["APK_SIZE"]),
+              "apk_sha256": os.environ["APK_SHA256"],
+              "java": "Temurin 17",
+              "gradle": os.environ["GRADLE_VERSION"],
+              "android_api": int(os.environ["ANDROID_API"]),
+              "build_status": "PASS",
+              "apk_structure_validation": "PASS",
+              "package_id_validation": "PASS",
+              "device_install_runtime_acceptance": "NOT_RUN"
+          }
+          Path(".ci-evidence/builder-apk-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+          PY
+        env:
+          PACKAGE_ID: ${{ steps.apk.outputs.package_id }}
+          APK_PATH: ${{ steps.apk.outputs.apk_path }}
+          APK_SHA256: ${{ steps.apk.outputs.apk_sha256 }}
+          APK_SIZE: ${{ steps.apk.outputs.apk_size }}
+
+      - name: Upload Builder APK and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: rz-studio-v2-builder-apk-${{ inputs.source_sha }}
+          path: |
+            output/*.apk
+            .ci-evidence/
+          if-no-files-found: error
+          retention-days: 14
