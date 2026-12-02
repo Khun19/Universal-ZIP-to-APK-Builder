@@ -149,7 +149,7 @@ jobs:
           test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar"
           test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties"
           chmod +x "$PROJECT_ROOT/gradlew"
-          WRAPPER_VERSION="$(sed -n 's/^distributionUrl=.*gradle-\([0-9][0-9.]*\)-bin\.zip.*/\1/p' "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties" | tail -n 1)"
+          WRAPPER_VERSION="$(sed -n 's/^distributionUrl=.*gradle-\([0-9][0-9.]*\)-\(bin\|all\)\.zip.*/\1/p' "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties" | tail -n 1)"
           test -n "$WRAPPER_VERSION"
           if [[ "$WRAPPER_VERSION" != "$GRADLE_VERSION" ]]; then
             echo "Gradle Wrapper version mismatch: expected $GRADLE_VERSION, found $WRAPPER_VERSION" >&2
