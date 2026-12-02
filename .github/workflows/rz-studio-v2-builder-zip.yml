@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .ci-evidence
-          SOURCE_URL="https://codeload.github.com/${SOURCE_REPOSITORY}/legacy.zip/${SOURCE_SHA}"
+          SOURCE_URL="https://codeload.github.com/${SOURCE_REPOSITORY}/zip/${SOURCE_SHA}"
           curl --fail --location --retry 3 --retry-delay 2 "$SOURCE_URL" -o rz-studio-source.zip
           test -s rz-studio-source.zip
           unzip -t rz-studio-source.zip | tee .ci-evidence/source-zip-integrity.txt
@@ -96,6 +96,7 @@ jobs:
           set -euo pipefail
           sdkmanager --install "platforms;android-${ANDROID_API}" "build-tools;${ANDROID_BUILD_TOOLS}" "platform-tools"
           sdkmanager --list_installed | tee .ci-evidence/android-sdk-installed.txt
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           {
             echo "$ANDROID_HOME/platform-tools"
             echo "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
