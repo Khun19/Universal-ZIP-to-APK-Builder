@@ -232,20 +232,18 @@ test('Rewrites Flutter Gradle 9.3.1 GitHub Release URL to official CDN with pinn
   const wrapperDir = path.join(projectPath, 'gradle', 'wrapper');
   fs.mkdirSync(wrapperDir, { recursive: true });
   const propertiesPath = path.join(wrapperDir, 'gradle-wrapper.properties');
-  fs.writeFileSync(
-    propertiesPath,
-    'distributionBase=GRADLE_USER_HOME\\ndistributionPath=wrapper/dists\\n' +
-      'distributionUrl=https\\://github.com/gradle/gradle-distributions/releases/download/v9.3.1/gradle-9.3.1-all.zip\\n',
-  );
+  fs.writeFileSync(propertiesPath, [
+    'distributionBase=GRADLE_USER_HOME',
+    'distributionPath=wrapper/dists',
+    'distributionUrl=https\\://github.com/gradle/gradle-distributions/releases/download/v9.3.1/gradle-9.3.1-all.zip',
+    '',
+  ].join('\n'));
 
   const logs: string[] = [];
   assert.strictEqual(ensureFlutterGradleDistribution(projectPath, logs), true);
   const properties = fs.readFileSync(propertiesPath, 'utf8');
-  assert.match(properties, /^distributionUrl=https\\\\:\/\/downloads\\.gradle\\.org\/distributions\/gradle-9\\.3\\.1-all\\.zip$/m);
-  assert.match(
-    properties,
-    /^distributionSha256Sum=17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43$/m,
-  );
+  assert.ok(properties.includes('distributionUrl=https\\://downloads.gradle.org/distributions/gradle-9.3.1-all.zip'));
+  assert.ok(properties.includes('distributionSha256Sum=17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43'));
   assert.ok(logs.some((line) => line.includes('official CDN')));
   fs.rmSync(projectPath, { recursive: true, force: true });
 });
@@ -256,7 +254,7 @@ test('Fails closed for unknown GitHub-hosted Gradle distributions', () => {
   fs.mkdirSync(wrapperDir, { recursive: true });
   fs.writeFileSync(
     path.join(wrapperDir, 'gradle-wrapper.properties'),
-    'distributionUrl=https\\://github.com/gradle/gradle-distributions/releases/download/v9.4.0/gradle-9.4.0-all.zip\\n',
+    'distributionUrl=https\\://github.com/gradle/gradle-distributions/releases/download/v9.4.0/gradle-9.4.0-all.zip\n',
   );
   assert.throws(
     () => ensureFlutterGradleDistribution(projectPath),
