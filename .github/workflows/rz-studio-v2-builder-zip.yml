@@ -109,6 +109,200 @@ jobs:
           adb version
           aapt version
 
+      - name: Bootstrap missing Gradle Wrapper in source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source-prep
+          unzip -q rz-studio-source.zip -d source-prep
+          mapfile -t SETTINGS < <(find source-prep -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print)
+          if [[ "${#SETTINGS[@]}" -ne 1 ]]; then
+            echo "Expected exactly one Gradle settings file; found ${#SETTINGS[@]}" >&2
+            printf '%s\\n' "${SETTINGS[@]}"
+            exit 1
+          fi
+          PROJECT_ROOT="$(dirname "${SETTINGS[0]}")"
+          if [[ ! -f "$PROJECT_ROOT/gradlew" || ! -f "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar" ]]; then
+            echo "Source ZIP lacks a complete Gradle Wrapper; bootstrapping with pinned Gradle $GRADLE_VERSION."
+            gradle -p "$PROJECT_ROOT" wrapper --gradle-version "$GRADLE_VERSION" --distribution-type bin
+          fi
+          test -s "$PROJECT_ROOT/gradlew"
+          test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar"
+          test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties"
+          chmod +x "$PROJECT_ROOT/gradlew"
+          printf 'project_root=%s\\nwrapper_gradle_version=%s\\nwrapper_source=CI-generated-from-exact-source-commit\\n' "$PROJECT_ROOT" "$GRADLE_VERSION" > .ci-evidence/wrapper-bootstrap.txt
+          (
+            cd source-prep
+            zip -qr ../rz-studio-source-prepared.zip "$(basename "$PROJECT_ROOT")"
+          )
+          mv rz-studio-source-prepared.zip rz-studio-source.zip
+          unzip -t rz-studio-source.zip | tee .ci-evidence/prepared-source-zip-integrity.txt
+          sha256sum rz-studio-source.zip | tee .ci-evidence/prepared-source-zip.sha256
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradlew        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v             -keystore "$HOME/.android/debug.keystore"             -storepass android             -alias androiddebugkey             -keypass android             -keyalg RSA -keysize 2048 -validity 10000             -dname "CN=Android Debug,O=Android,C=US"
+          chmod 600 "$HOME/.android/debug.keystore"
+          test -s "$HOME/.android/debug.keystore"
+          echo "Ephemeral CI debug keystore generated outside the source archive."
+
+      - name: Install Builder dependencies
+        run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+
+      - name: Build source ZIP using the real Builder CLI
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm exec tsx lib/cli.ts rz-studio-source.zip 2>&1 | tee .ci-evidence/builder-cli.log
+
+      - name: Validate APK identity and write provenance
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find output -maxdepth 1 -type f -name '*.apk' -print | sort)
+          if [[ "${#APKS[@]}" -ne 1 ]]; then
+            echo "Expected exactly one Builder APK, found ${#APKS[@]}" >&2
+            printf '%s\n' "${APKS[@]}"
+            exit 1
+          fi
+          APK="${APKS[0]}"
+          test -s "$APK"
+          unzip -t "$APK" | tee .ci-evidence/apk-zip-integrity.txt
+          unzip -Z1 "$APK" | grep -qx 'AndroidManifest.xml'
+          aapt dump badging "$APK" | tee .ci-evidence/apk-badging.txt
+          PACKAGE_ID="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" .ci-evidence/apk-badging.txt | head -n 1)"
+          test "$PACKAGE_ID" = "$EXPECTED_PACKAGE_ID"
+          APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          APK_SIZE="$(stat -c '%s' "$APK")"
+          printf '%s  %s\n' "$APK_SHA256" "$APK" > .ci-evidence/apk.sha256
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+          echo "package_id=$PACKAGE_ID" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          export PACKAGE_ID APK_PATH="$APK" APK_SHA256 APK_SIZE
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          record = {
+              "schema_version": 1,
+              "evidence_type": "universal-zip-to-apk-builder-native-gradle",
+              "builder_repository": os.environ["GITHUB_REPOSITORY"],
+              "builder_commit_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "source_repository": os.environ["SOURCE_REPOSITORY"],
+              "source_commit_sha": os.environ["SOURCE_SHA"],
+              "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+              "workflow_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "source_zip_sha256": Path(".ci-evidence/source-zip.sha256").read_text().split()[0],
+              "application_id": os.environ["PACKAGE_ID"],
+              "apk_path": os.environ["APK_PATH"],
+              "apk_size_bytes": int(os.environ["APK_SIZE"]),
+              "apk_sha256": os.environ["APK_SHA256"],
+              "java": "Temurin 17",
+              "gradle": os.environ["GRADLE_VERSION"],
+              "android_api": int(os.environ["ANDROID_API"]),
+              "build_status": "PASS",
+              "apk_structure_validation": "PASS",
+              "package_id_validation": "PASS",
+              "device_install_runtime_acceptance": "NOT_RUN"
+          }
+          Path(".ci-evidence/builder-apk-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+          PY
+
+      - name: Upload Builder APK and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: rz-studio-v2-builder-apk-${{ inputs.source_sha }}
+          path: |
+            output/*.apk
+            .ci-evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradle/wrapper/gradle-wrapper.jar        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v             -keystore "$HOME/.android/debug.keystore"             -storepass android             -alias androiddebugkey             -keypass android             -keyalg RSA -keysize 2048 -validity 10000             -dname "CN=Android Debug,O=Android,C=US"
+          chmod 600 "$HOME/.android/debug.keystore"
+          test -s "$HOME/.android/debug.keystore"
+          echo "Ephemeral CI debug keystore generated outside the source archive."
+
+      - name: Install Builder dependencies
+        run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+
+      - name: Build source ZIP using the real Builder CLI
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm exec tsx lib/cli.ts rz-studio-source.zip 2>&1 | tee .ci-evidence/builder-cli.log
+
+      - name: Validate APK identity and write provenance
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find output -maxdepth 1 -type f -name '*.apk' -print | sort)
+          if [[ "${#APKS[@]}" -ne 1 ]]; then
+            echo "Expected exactly one Builder APK, found ${#APKS[@]}" >&2
+            printf '%s\n' "${APKS[@]}"
+            exit 1
+          fi
+          APK="${APKS[0]}"
+          test -s "$APK"
+          unzip -t "$APK" | tee .ci-evidence/apk-zip-integrity.txt
+          unzip -Z1 "$APK" | grep -qx 'AndroidManifest.xml'
+          aapt dump badging "$APK" | tee .ci-evidence/apk-badging.txt
+          PACKAGE_ID="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" .ci-evidence/apk-badging.txt | head -n 1)"
+          test "$PACKAGE_ID" = "$EXPECTED_PACKAGE_ID"
+          APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          APK_SIZE="$(stat -c '%s' "$APK")"
+          printf '%s  %s\n' "$APK_SHA256" "$APK" > .ci-evidence/apk.sha256
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+          echo "package_id=$PACKAGE_ID" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          export PACKAGE_ID APK_PATH="$APK" APK_SHA256 APK_SIZE
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          record = {
+              "schema_version": 1,
+              "evidence_type": "universal-zip-to-apk-builder-native-gradle",
+              "builder_repository": os.environ["GITHUB_REPOSITORY"],
+              "builder_commit_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "source_repository": os.environ["SOURCE_REPOSITORY"],
+              "source_commit_sha": os.environ["SOURCE_SHA"],
+              "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+              "workflow_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "source_zip_sha256": Path(".ci-evidence/source-zip.sha256").read_text().split()[0],
+              "application_id": os.environ["PACKAGE_ID"],
+              "apk_path": os.environ["APK_PATH"],
+              "apk_size_bytes": int(os.environ["APK_SIZE"]),
+              "apk_sha256": os.environ["APK_SHA256"],
+              "java": "Temurin 17",
+              "gradle": os.environ["GRADLE_VERSION"],
+              "android_api": int(os.environ["ANDROID_API"]),
+              "build_status": "PASS",
+              "apk_structure_validation": "PASS",
+              "package_id_validation": "PASS",
+              "device_install_runtime_acceptance": "NOT_RUN"
+          }
+          Path(".ci-evidence/builder-apk-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+          PY
+
+      - name: Upload Builder APK and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: rz-studio-v2-builder-apk-${{ inputs.source_sha }}
+          path: |
+            output/*.apk
+            .ci-evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+
       - name: Create ephemeral debug signing key
         shell: bash
         run: |
