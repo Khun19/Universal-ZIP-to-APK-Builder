@@ -119,8 +119,13 @@ jobs:
           set -euo pipefail
           cat > .ci-evidence/safe-extract-source.ts <<'TS'
           import { safeExtract } from "../lib/security/src/index.ts";
-          const files = await safeExtract("rz-studio-source.zip", "source-prep");
-          console.log(`Securely extracted ${files.length} source files.`);
+          void (async () => {
+            const files = await safeExtract("rz-studio-source.zip", "source-prep");
+            console.log(`Securely extracted ${files.length} source files.`);
+          })().catch((error: unknown) => {
+            console.error(error);
+            process.exitCode = 1;
+          });
           TS
           pnpm exec tsx .ci-evidence/safe-extract-source.ts
 
