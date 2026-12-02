@@ -484,31 +484,18 @@ export function ensureFlutterGradleDistribution(
   androidProjectPath: string,
   logs: string[] = [],
 ): boolean {
-  const propertiesPath = path.join(
-    androidProjectPath,
-    'gradle',
-    'wrapper',
-    'gradle-wrapper.properties',
-  );
-  if (!fs.existsSync(propertiesPath)) {
-    throw new Error('Flutter Gradle wrapper properties are missing.');
-  }
+  const propertiesPath = path.join(androidProjectPath, 'gradle', 'wrapper', 'gradle-wrapper.properties');
+  if (!fs.existsSync(propertiesPath)) throw new Error('Flutter Gradle wrapper properties are missing.');
 
   const original = fs.readFileSync(propertiesPath, 'utf8');
   const distributionLine = original.match(/^distributionUrl=(.+)$/m);
-  if (!distributionLine) {
-    throw new Error('Flutter Gradle wrapper distributionUrl is missing.');
-  }
+  if (!distributionLine) throw new Error('Flutter Gradle wrapper distributionUrl is missing.');
 
   const distributionUrl = distributionLine[1].replace(/\\:/g, ':');
-  const distributionMatch = distributionUrl.match(
-    /gradle-(9\.3\.1)-(all|bin)\.zip(?:$|[?#])/,
-  );
+  const distributionMatch = distributionUrl.match(/gradle-(9\.3\.1)-(all|bin)\.zip(?:$|[?#])/);
   if (!distributionMatch) {
     if (/github\.com\/gradle\/gradle-distributions\/releases\/download/i.test(distributionUrl)) {
-      throw new Error(
-        'Refusing an unverified GitHub-hosted Gradle distribution; add the official Gradle SHA-256 before using this version.',
-      );
+      throw new Error('Refusing an unverified GitHub-hosted Gradle distribution; add the official Gradle SHA-256 before using this version.');
     }
     return false;
   }
@@ -521,24 +508,17 @@ export function ensureFlutterGradleDistribution(
   const expectedChecksum = checksums[distributionName];
   const existingChecksum = original.match(/^distributionSha256Sum=(\S+)$/m)?.[1];
   if (existingChecksum && existingChecksum.toLowerCase() !== expectedChecksum) {
-    throw new Error(
-      'Gradle ' + distributionName + ' checksum mismatch in wrapper properties; refusing to overwrite it.',
-    );
+    throw new Error('Gradle ' + distributionName + ' checksum mismatch in wrapper properties; refusing to overwrite it.');
   }
 
   const canonicalUrl = 'https\\://downloads.gradle.org/distributions/' + distributionName;
-  let updated = original.replace(
-    /^distributionUrl=.+$/m,
-    'distributionUrl=' + canonicalUrl,
-  );
+  let updated = original.replace(/^distributionUrl=.+$/m, 'distributionUrl=' + canonicalUrl);
   if (!existingChecksum) {
     updated = updated.trimEnd() + '\ndistributionSha256Sum=' + expectedChecksum + '\n';
   }
   if (updated !== original) {
     fs.writeFileSync(propertiesPath, updated);
-    logs.push(
-      'Pinned Flutter Gradle wrapper to official CDN ' + distributionName + ' with verified SHA-256.',
-    );
+    logs.push('Pinned Flutter Gradle wrapper to official CDN ' + distributionName + ' with verified SHA-256.');
   }
   return true;
 }
