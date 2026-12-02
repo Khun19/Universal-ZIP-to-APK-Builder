@@ -115,10 +115,10 @@ jobs:
           set -euo pipefail
           mkdir -p source-prep
           unzip -q rz-studio-source.zip -d source-prep
-          mapfile -t SETTINGS < <(find source-prep -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print)
+          mapfile -t SETTINGS < <(find source-prep -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print)
           if [[ "${#SETTINGS[@]}" -ne 1 ]]; then
             echo "Expected exactly one Gradle settings file; found ${#SETTINGS[@]}" >&2
-            printf '%s\\n' "${SETTINGS[@]}"
+            printf '%s\n' "${SETTINGS[@]}"
             exit 1
           fi
           PROJECT_ROOT="$(dirname "${SETTINGS[0]}")"
@@ -130,7 +130,7 @@ jobs:
           test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar"
           test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties"
           chmod +x "$PROJECT_ROOT/gradlew"
-          printf 'project_root=%s\\nwrapper_gradle_version=%s\\nwrapper_source=CI-generated-from-exact-source-commit\\n' "$PROJECT_ROOT" "$GRADLE_VERSION" > .ci-evidence/wrapper-bootstrap.txt
+          printf 'project_root=%s\nwrapper_gradle_version=%s\nwrapper_source=CI-generated-from-exact-source-commit\n' "$PROJECT_ROOT" "$GRADLE_VERSION" > .ci-evidence/wrapper-bootstrap.txt
           (
             cd source-prep
             zip -qr ../rz-studio-source-prepared.zip "$(basename "$PROJECT_ROOT")"
