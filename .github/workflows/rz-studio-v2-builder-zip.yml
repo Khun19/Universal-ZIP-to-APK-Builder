@@ -110,12 +110,24 @@ jobs:
           adb version
           aapt version
 
+      - name: Install Builder dependencies
+        run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+
+      - name: Validate and safely extract source ZIP with Builder security layer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > .ci-evidence/safe-extract-source.ts <<'TS'
+          import { safeExtract } from "../lib/security/src/index.ts";
+          const files = await safeExtract("rz-studio-source.zip", "source-prep");
+          console.log(`Securely extracted ${files.length} source files.`);
+          TS
+          pnpm exec tsx .ci-evidence/safe-extract-source.ts
+
       - name: Bootstrap missing Gradle Wrapper in source archive
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p source-prep
-          unzip -q rz-studio-source.zip -d source-prep
           SETTINGS_COUNT="$(find source-prep -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print | wc -l)"
           if [[ "$SETTINGS_COUNT" -ne 1 ]]; then
             echo "Expected exactly one Gradle settings file; found $SETTINGS_COUNT" >&2
@@ -132,6 +144,10 @@ jobs:
           chmod +x "$PROJECT_ROOT/gradlew"
           WRAPPER_VERSION="$(sed -n 's/^distributionUrl=.*gradle-\([0-9][0-9.]*\)-bin\.zip.*/\1/p' "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties" | tail -n 1)"
           test -n "$WRAPPER_VERSION"
+          if [[ "$WRAPPER_VERSION" != "$GRADLE_VERSION" ]]; then
+            echo "Gradle Wrapper version mismatch: expected $GRADLE_VERSION, found $WRAPPER_VERSION" >&2
+            exit 1
+          fi
           printf 'project_root=%s\nwrapper_gradle_version=%s\n' "$PROJECT_ROOT" "$WRAPPER_VERSION" > .ci-evidence/wrapper-bootstrap.txt
           printf '%s\n' "$WRAPPER_VERSION" > .ci-evidence/actual-gradle-version.txt
           (cd source-prep && zip -qr ../rz-studio-source-prepared.zip "$(basename "$PROJECT_ROOT")")
@@ -149,9 +165,6 @@ jobs:
           keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           chmod 600 "$HOME/.android/debug.keystore"
           test -s "$HOME/.android/debug.keystore"
-
-      - name: Install Builder dependencies
-        run: pnpm install --frozen-lockfile --config.node-linker=hoisted
 
       - name: Build source ZIP using the real Builder CLI
         shell: bash
