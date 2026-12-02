@@ -152,6 +152,7 @@ jobs:
           echo "package_id=$PACKAGE_ID" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
           echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          export PACKAGE_ID APK_PATH="$APK" APK_SHA256 APK_SIZE
           python3 - <<'PY'
           import json, os, subprocess
           from pathlib import Path
@@ -179,11 +180,6 @@ jobs:
           }
           Path(".ci-evidence/builder-apk-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
           PY
-        env:
-          PACKAGE_ID: ${{ steps.apk.outputs.package_id }}
-          APK_PATH: ${{ steps.apk.outputs.apk_path }}
-          APK_SHA256: ${{ steps.apk.outputs.apk_sha256 }}
-          APK_SIZE: ${{ steps.apk.outputs.apk_size }}
 
       - name: Upload Builder APK and evidence
         uses: actions/upload-artifact@v4
