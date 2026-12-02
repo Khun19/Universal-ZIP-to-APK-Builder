@@ -157,7 +157,12 @@ jobs:
           fi
           printf 'project_root=%s\nwrapper_gradle_version=%s\n' "$PROJECT_ROOT" "$WRAPPER_VERSION" > .ci-evidence/wrapper-bootstrap.txt
           printf '%s\n' "$WRAPPER_VERSION" > .ci-evidence/actual-gradle-version.txt
-          (cd source-prep && zip -qr ../rz-studio-source-prepared.zip "$(basename "$PROJECT_ROOT")")
+          PROJECT_ROOT_REL="${PROJECT_ROOT#source-prep/}"
+          if [[ -z "$PROJECT_ROOT_REL" || "$PROJECT_ROOT_REL" == "$PROJECT_ROOT" ]]; then
+            echo "Gradle root is outside the prepared source directory" >&2
+            exit 1
+          fi
+          (cd source-prep && zip -qr ../rz-studio-source-prepared.zip "$PROJECT_ROOT_REL")
           mv rz-studio-source-prepared.zip rz-studio-source.zip
           unzip -t rz-studio-source.zip | tee .ci-evidence/prepared-source-zip-integrity.txt
           sha256sum rz-studio-source.zip | tee .ci-evidence/prepared-source-zip.sha256
