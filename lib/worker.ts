@@ -502,10 +502,10 @@ export function ensureFlutterGradleDistribution(
 
   const distributionUrl = distributionLine[1].replace(/\\:/g, ':');
   const distributionMatch = distributionUrl.match(
-    /gradle-(9\\.3\\.1)-(all|bin)\\.zip(?:$|[?#])/,
+    /gradle-(9\.3\.1)-(all|bin)\.zip(?:$|[?#])/,
   );
   if (!distributionMatch) {
-    if (/github\\.com\\/gradle\\/gradle-distributions\\/releases\\/download/i.test(distributionUrl)) {
+    if (/github\.com\/gradle\/gradle-distributions\/releases\/download/i.test(distributionUrl)) {
       throw new Error(
         'Refusing an unverified GitHub-hosted Gradle distribution; add the official Gradle SHA-256 before using this version.',
       );
@@ -513,7 +513,7 @@ export function ensureFlutterGradleDistribution(
     return false;
   }
 
-  const distributionName = `gradle-${distributionMatch[1]}-${distributionMatch[2]}.zip`;
+  const distributionName = 'gradle-' + distributionMatch[1] + '-' + distributionMatch[2] + '.zip';
   const checksums: Record<string, string> = {
     'gradle-9.3.1-all.zip': '17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43',
     'gradle-9.3.1-bin.zip': 'b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06',
@@ -522,22 +522,22 @@ export function ensureFlutterGradleDistribution(
   const existingChecksum = original.match(/^distributionSha256Sum=(\S+)$/m)?.[1];
   if (existingChecksum && existingChecksum.toLowerCase() !== expectedChecksum) {
     throw new Error(
-      `Gradle ${distributionName} checksum mismatch in wrapper properties; refusing to overwrite it.`,
+      'Gradle ' + distributionName + ' checksum mismatch in wrapper properties; refusing to overwrite it.',
     );
   }
 
-  const canonicalUrl = `https\\://downloads.gradle.org/distributions/${distributionName}`;
+  const canonicalUrl = 'https\\://downloads.gradle.org/distributions/' + distributionName;
   let updated = original.replace(
     /^distributionUrl=.+$/m,
-    `distributionUrl=${canonicalUrl}`,
+    'distributionUrl=' + canonicalUrl,
   );
   if (!existingChecksum) {
-    updated = updated.trimEnd() + `\\ndistributionSha256Sum=${expectedChecksum}\\n`;
+    updated = updated.trimEnd() + '\ndistributionSha256Sum=' + expectedChecksum + '\n';
   }
   if (updated !== original) {
     fs.writeFileSync(propertiesPath, updated);
     logs.push(
-      `Pinned Flutter Gradle wrapper to official CDN ${distributionName} with verified SHA-256.`,
+      'Pinned Flutter Gradle wrapper to official CDN ' + distributionName + ' with verified SHA-256.',
     );
   }
   return true;
