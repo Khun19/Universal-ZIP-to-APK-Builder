@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rz-studio-builder-zip-\${{ inputs.source_sha }}
+  group: rz-studio-builder-zip-${{ inputs.source_sha }}
   cancel-in-progress: false
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
       - name: Validate exact source SHA
         shell: bash
         env:
-          SOURCE_SHA_INPUT: \${{ inputs.source_sha }}
+          SOURCE_SHA_INPUT: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           if [[ ! "$SOURCE_SHA_INPUT" =~ ^[0-9a-f]{40}$ ]]; then
@@ -83,7 +83,7 @@ jobs:
       - name: Setup pinned system Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: \${{ env.GRADLE_VERSION }}
+          gradle-version: ${{ env.GRADLE_VERSION }}
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
@@ -116,12 +116,12 @@ jobs:
           set -euo pipefail
           mkdir -p source-prep
           unzip -q rz-studio-source.zip -d source-prep
-          SETTINGS_COUNT="$(find source-prep -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print | wc -l)"
+          SETTINGS_COUNT="$(find source-prep -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print | wc -l)"
           if [[ "$SETTINGS_COUNT" -ne 1 ]]; then
             echo "Expected exactly one Gradle settings file; found $SETTINGS_COUNT" >&2
             exit 1
           fi
-          SETTINGS_FILE="$(find source-prep -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit)"
+          SETTINGS_FILE="$(find source-prep -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
           PROJECT_ROOT="$(dirname "$SETTINGS_FILE")"
           if [[ ! -f "$PROJECT_ROOT/gradlew" || ! -f "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar" ]]; then
             gradle -p "$PROJECT_ROOT" wrapper --gradle-version "$GRADLE_VERSION" --distribution-type bin
@@ -130,16 +130,16 @@ jobs:
           test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar"
           test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties"
           chmod +x "$PROJECT_ROOT/gradlew"
-          WRAPPER_VERSION="$(sed -n 's/^distributionUrl=.*gradle-\\([0-9][0-9.]*\\)-bin\\.zip.*/\\1/p' "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties" | tail -n 1)"
+          WRAPPER_VERSION="$(sed -n 's/^distributionUrl=.*gradle-\([0-9][0-9.]*\)-bin\.zip.*/\1/p' "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties" | tail -n 1)"
           test -n "$WRAPPER_VERSION"
-          printf 'project_root=%s\\nwrapper_gradle_version=%s\\n' "$PROJECT_ROOT" "$WRAPPER_VERSION" > .ci-evidence/wrapper-bootstrap.txt
-          printf '%s\\n' "$WRAPPER_VERSION" > .ci-evidence/actual-gradle-version.txt
+          printf 'project_root=%s\nwrapper_gradle_version=%s\n' "$PROJECT_ROOT" "$WRAPPER_VERSION" > .ci-evidence/wrapper-bootstrap.txt
+          printf '%s\n' "$WRAPPER_VERSION" > .ci-evidence/actual-gradle-version.txt
           (cd source-prep && zip -qr ../rz-studio-source-prepared.zip "$(basename "$PROJECT_ROOT")")
           mv rz-studio-source-prepared.zip rz-studio-source.zip
           unzip -t rz-studio-source.zip | tee .ci-evidence/prepared-source-zip-integrity.txt
           sha256sum rz-studio-source.zip | tee .ci-evidence/prepared-source-zip.sha256
           unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradlew$'
-          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradle/wrapper/gradle-wrapper\\.jar$'
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradle/wrapper/gradle-wrapper\.jar$'
 
       - name: Create ephemeral debug signing key
         shell: bash
@@ -175,11 +175,11 @@ jobs:
           unzip -t "$APK" | tee .ci-evidence/apk-zip-integrity.txt
           unzip -Z1 "$APK" | grep -qx 'AndroidManifest.xml'
           aapt dump badging "$APK" | tee .ci-evidence/apk-badging.txt
-          PACKAGE_ID="$(sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" .ci-evidence/apk-badging.txt | head -n 1)"
+          PACKAGE_ID="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" .ci-evidence/apk-badging.txt | head -n 1)"
           test "$PACKAGE_ID" = "$EXPECTED_PACKAGE_ID"
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
           APK_SIZE="$(stat -c '%s' "$APK")"
-          printf '%s  %s\\n' "$APK_SHA256" "$APK" > .ci-evidence/apk.sha256
+          printf '%s  %s\n' "$APK_SHA256" "$APK" > .ci-evidence/apk.sha256
           echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
           echo "package_id=$PACKAGE_ID" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
@@ -212,7 +212,7 @@ jobs:
               "package_id_validation": "PASS",
               "device_install_runtime_acceptance": "NOT_RUN"
           }
-          Path(".ci-evidence/builder-apk-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\\n")
+          Path(".ci-evidence/builder-apk-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
           PY
 
       - name: Upload Builder APK and evidence
