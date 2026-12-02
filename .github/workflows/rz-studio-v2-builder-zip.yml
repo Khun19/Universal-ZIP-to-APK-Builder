@@ -24,6 +24,7 @@ jobs:
       SOURCE_REPOSITORY: Khun19/RZ-Studio-V2
       EXPECTED_PACKAGE_ID: com.aistudio.rzaisinging.kxpqzm
       ANDROID_API: '36'
+      ANDROID_PLATFORM: '36.1'
       ANDROID_BUILD_TOOLS: '36.0.0'
       GRADLE_VERSION: '9.3.1'
       BUILD_TIMEOUT_MS: '3600000'
@@ -96,7 +97,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager --install "platforms;android-$ANDROID_API" "build-tools;$ANDROID_BUILD_TOOLS" "platform-tools"
+          sdkmanager --install "platforms;android-$ANDROID_API" "platforms;android-$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "platform-tools"
           sdkmanager --list_installed | tee .ci-evidence/android-sdk-installed.txt
           {
             echo "$ANDROID_HOME/platform-tools"
@@ -225,6 +226,7 @@ jobs:
               "java": "Temurin 17",
               "gradle": os.environ["ACTUAL_GRADLE_VERSION"],
               "android_api": int(os.environ["ANDROID_API"]),
+              "android_platform": os.environ["ANDROID_PLATFORM"],
               "build_status": "PASS",
               "apk_structure_validation": "PASS",
               "package_id_validation": "PASS",
