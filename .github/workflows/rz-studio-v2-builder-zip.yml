@@ -1,0 +1,253 @@
+name: Build RZ Studio V2 through Universal ZIP-to-APK Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact commit SHA from Khun19/RZ-Studio-V2
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rz-studio-builder-zip-${{ inputs.source_sha }}
+  cancel-in-progress: false
+
+jobs:
+  builder-zip-to-apk:
+    name: Secure ZIP extraction and Builder native-gradle build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SOURCE_REPOSITORY: Khun19/RZ-Studio-V2
+      EXPECTED_PACKAGE_ID: com.aistudio.rzaisinging.kxpqzm
+      ANDROID_API: '36'
+      ANDROID_PLATFORM: '36.1'
+      ANDROID_BUILD_TOOLS: '36.0.0'
+      GRADLE_VERSION: '9.3.1'
+      BUILD_TIMEOUT_MS: '3600000'
+    steps:
+      - name: Validate exact source SHA
+        shell: bash
+        env:
+          SOURCE_SHA_INPUT: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_SHA_INPUT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "source_sha must be a full 40-character lowercase Git commit SHA" >&2
+            exit 1
+          fi
+          echo "SOURCE_SHA=$SOURCE_SHA_INPUT" >> "$GITHUB_ENV"
+
+      - name: Checkout Builder at workflow revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download exact RZ Studio source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-evidence
+          SOURCE_URL="https://codeload.github.com/$SOURCE_REPOSITORY/zip/$SOURCE_SHA"
+          curl --fail --location --retry 3 --retry-delay 2 "$SOURCE_URL" -o rz-studio-source.zip
+          test -s rz-studio-source.zip
+          unzip -t rz-studio-source.zip | tee .ci-evidence/source-zip-integrity.txt
+          sha256sum rz-studio-source.zip | tee .ci-evidence/source-zip.sha256
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)settings\.gradle(\.kts)?$'
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)app/build\.gradle(\.kts)?$'
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)app/src/main/AndroidManifest\.xml$'
+          if unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)(debug\.keystore|local\.properties)$'; then
+            echo "Source archive unexpectedly contains local signing or SDK configuration" >&2
+            exit 1
+          fi
+          printf '%s\n' "$SOURCE_URL" > .ci-evidence/source-archive-url.txt
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.13.0'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.23.0
+
+      - name: Setup pinned system Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          accept-android-sdk-licenses: true
+          packages: platform-tools
+
+      - name: Install Android platform and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platforms;android-$ANDROID_API" "platforms;android-$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "platform-tools"
+          sdkmanager --list_installed | tee .ci-evidence/android-sdk-installed.txt
+          export PATH="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS:$ANDROID_HOME/platform-tools:$PATH"
+          {
+            echo "$ANDROID_HOME/platform-tools"
+            echo "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+            echo "$ANDROID_HOME/cmdline-tools/latest/bin"
+          } >> "$GITHUB_PATH"
+          java -version
+          node --version
+          pnpm --version
+          gradle --version
+          adb version
+          aapt version
+
+      - name: Install Builder dependencies
+        run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+
+      - name: Validate and safely extract source ZIP with Builder security layer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > .ci-evidence/safe-extract-source.ts <<'TS'
+          import { safeExtract } from "../lib/security/src/index.ts";
+          void (async () => {
+            const files = await safeExtract("rz-studio-source.zip", "source-prep");
+            console.log(`Securely extracted ${files.length} source files.`);
+          })().catch((error: unknown) => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+          pnpm exec tsx .ci-evidence/safe-extract-source.ts
+
+      - name: Bootstrap missing Gradle Wrapper in source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          SETTINGS_COUNT="$(find source-prep -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print | wc -l)"
+          if [[ "$SETTINGS_COUNT" -ne 1 ]]; then
+            echo "Expected exactly one Gradle settings file; found $SETTINGS_COUNT" >&2
+            exit 1
+          fi
+          SETTINGS_FILE="$(find source-prep -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          PROJECT_ROOT="$(dirname "$SETTINGS_FILE")"
+          if [[ ! -f "$PROJECT_ROOT/gradlew" || ! -f "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar" ]]; then
+            gradle -p "$PROJECT_ROOT" wrapper --gradle-version "$GRADLE_VERSION" --distribution-type bin
+          fi
+          test -s "$PROJECT_ROOT/gradlew"
+          test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.jar"
+          test -s "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties"
+          chmod +x "$PROJECT_ROOT/gradlew"
+          WRAPPER_VERSION="$(sed -n 's/^distributionUrl=.*gradle-\([0-9][0-9.]*\)-\(bin\|all\)\.zip.*/\1/p' "$PROJECT_ROOT/gradle/wrapper/gradle-wrapper.properties" | tail -n 1)"
+          test -n "$WRAPPER_VERSION"
+          if [[ "$WRAPPER_VERSION" != "$GRADLE_VERSION" ]]; then
+            echo "Gradle Wrapper version mismatch: expected $GRADLE_VERSION, found $WRAPPER_VERSION" >&2
+            exit 1
+          fi
+          printf 'project_root=%s\nwrapper_gradle_version=%s\n' "$PROJECT_ROOT" "$WRAPPER_VERSION" > .ci-evidence/wrapper-bootstrap.txt
+          printf '%s\n' "$WRAPPER_VERSION" > .ci-evidence/actual-gradle-version.txt
+          PROJECT_ROOT_REL="${PROJECT_ROOT#source-prep/}"
+          if [[ -z "$PROJECT_ROOT_REL" || "$PROJECT_ROOT_REL" == "$PROJECT_ROOT" ]]; then
+            echo "Gradle root is outside the prepared source directory" >&2
+            exit 1
+          fi
+          (cd source-prep && zip -qr ../rz-studio-source-prepared.zip "$PROJECT_ROOT_REL")
+          mv rz-studio-source-prepared.zip rz-studio-source.zip
+          unzip -t rz-studio-source.zip | tee .ci-evidence/prepared-source-zip-integrity.txt
+          sha256sum rz-studio-source.zip | tee .ci-evidence/prepared-source-zip.sha256
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradlew$'
+          unzip -Z1 rz-studio-source.zip | grep -Eq '(^|/)gradle/wrapper/gradle-wrapper\.jar$'
+
+      - name: Create ephemeral debug signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          chmod 600 "$HOME/.android/debug.keystore"
+          test -s "$HOME/.android/debug.keystore"
+
+      - name: Build source ZIP using the real Builder CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec tsx lib/cli.ts rz-studio-source.zip 2>&1 | tee .ci-evidence/builder-cli.log
+
+      - name: Validate APK identity and write provenance
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_COUNT="$(find output -maxdepth 1 -type f -name '*.apk' -print | wc -l)"
+          if [[ "$APK_COUNT" -ne 1 ]]; then
+            echo "Expected exactly one Builder APK, found $APK_COUNT" >&2
+            find output -maxdepth 1 -type f -name '*.apk' -print || true
+            exit 1
+          fi
+          APK="$(find output -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -s "$APK"
+          unzip -t "$APK" | tee .ci-evidence/apk-zip-integrity.txt
+          unzip -Z1 "$APK" | grep -qx 'AndroidManifest.xml'
+          aapt dump badging "$APK" | tee .ci-evidence/apk-badging.txt
+          PACKAGE_ID="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" .ci-evidence/apk-badging.txt | head -n 1)"
+          test "$PACKAGE_ID" = "$EXPECTED_PACKAGE_ID"
+          APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          APK_SIZE="$(stat -c '%s' "$APK")"
+          printf '%s  %s\n' "$APK_SHA256" "$APK" > .ci-evidence/apk.sha256
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+          echo "package_id=$PACKAGE_ID" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          export PACKAGE_ID APK_PATH="$APK" APK_SHA256 APK_SIZE
+          export ACTUAL_GRADLE_VERSION="$(cat .ci-evidence/actual-gradle-version.txt)"
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          record = {
+              "schema_version": 1,
+              "evidence_type": "universal-zip-to-apk-builder-native-gradle",
+              "builder_repository": os.environ["GITHUB_REPOSITORY"],
+              "builder_commit_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "source_repository": os.environ["SOURCE_REPOSITORY"],
+              "source_commit_sha": os.environ["SOURCE_SHA"],
+              "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+              "workflow_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "source_zip_sha256": Path(".ci-evidence/source-zip.sha256").read_text().split()[0],
+              "prepared_source_zip_sha256": Path(".ci-evidence/prepared-source-zip.sha256").read_text().split()[0],
+              "application_id": os.environ["EXPECTED_PACKAGE_ID"],
+              "apk_path": os.environ["APK_PATH"],
+              "apk_size_bytes": int(os.environ["APK_SIZE"]),
+              "apk_sha256": os.environ["APK_SHA256"],
+              "java": "Temurin 17",
+              "gradle": os.environ["ACTUAL_GRADLE_VERSION"],
+              "android_api": int(os.environ["ANDROID_API"]),
+              "android_platform": os.environ["ANDROID_PLATFORM"],
+              "build_status": "PASS",
+              "apk_structure_validation": "PASS",
+              "package_id_validation": "PASS",
+              "device_install_runtime_acceptance": "NOT_RUN"
+          }
+          Path(".ci-evidence/builder-apk-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+          PY
+
+      - name: Upload Builder APK and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: rz-studio-v2-builder-apk
+          path: |
+            output/*.apk
+            .ci-evidence/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
