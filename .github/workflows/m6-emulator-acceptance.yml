@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$EVENT_RUN_ID" =~ ^[0-9]+$ ]]
-          [[ -z "$EVENT_ARTIFACT_ID" || "$EVENT_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$EVENT_ARTIFACT_ID" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           test "$TRIGGER_CONCLUSION" = success
           RUN_JSON="$(curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$EVENT_RUN_ID")"
@@ -133,11 +133,11 @@ jobs:
           ldd "$ANDROID_HOME/emulator/emulator" | tee emulator-ldd.txt
           if grep -q "not found" emulator-ldd.txt; then exit 1; fi
 
-      - name: Download exact build artifact
-        if: github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'
+      - name: Download exact build artifact by verified artifact ID
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/download-artifact@v4
         with:
-          name: m6-build-apk
+          artifact-ids: ${{ steps.build.outputs.artifact_id }}
           run-id: ${{ steps.build.outputs.run_id }}
           github-token: ${{ github.token }}
           path: .
