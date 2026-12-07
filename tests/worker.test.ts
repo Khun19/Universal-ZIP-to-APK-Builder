@@ -263,6 +263,26 @@ test('Fails closed for unknown GitHub-hosted Gradle distributions', () => {
   fs.rmSync(projectPath, { recursive: true, force: true });
 });
 
+
+test('Preserves custom Gradle 9.3.1 distribution URLs', () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'flutter-gradle-custom-'));
+  const wrapperDir = path.join(projectPath, 'gradle', 'wrapper');
+  fs.mkdirSync(wrapperDir, { recursive: true });
+  const propertiesPath = path.join(wrapperDir, 'gradle-wrapper.properties');
+  const original = 'distributionUrl=https\\://gradle-mirror.example.internal/distributions/gradle-9.3.1-bin.zip\\n';
+  fs.writeFileSync(propertiesPath, original);
+  assert.strictEqual(ensureFlutterGradleDistribution(projectPath), false);
+  assert.strictEqual(fs.readFileSync(propertiesPath, 'utf8'), original);
+  fs.rmSync(projectPath, { recursive: true, force: true });
+});
+
+test('Defers missing Gradle Wrapper properties generation to Flutter', () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'flutter-gradle-missing-wrapper-'));
+  const logs: string[] = [];
+  assert.strictEqual(ensureFlutterGradleDistribution(projectPath, logs), false);
+  assert.ok(logs.some((line) => line.includes('defer wrapper generation to Flutter')));
+  fs.rmSync(projectPath, { recursive: true, force: true });
+});
 test('Recognizes wrapper distribution download failures for local Gradle fallback', () => {
   assert.strictEqual(
     isGradleWrapperBootstrapFailure({
