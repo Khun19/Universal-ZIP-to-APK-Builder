@@ -275,9 +275,12 @@ jobs:
             exit 1
           }
           unzip -t "$APK" > apk-zip-integrity.txt
-          unzip -Z1 "$APK" | grep -qx 'AndroidManifest.xml'
+          # Buffer the listing first: grep -q can close a pipe early and cause unzip
+          # to exit with SIGPIPE when pipefail is enabled.
+          unzip -Z1 "$APK" > apk-entries.txt
+          grep -Fqx 'AndroidManifest.xml' apk-entries.txt
           aapt dump badging "$APK" > apk-badging.txt
-          PACKAGE_ID="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" apk-badging.txt | head -n 1)"
+          PACKAGE_ID="$(python3 -c 'import re; from pathlib import Path; m=re.search(r"^package: name=\x27([^\x27]+)\x27", Path("apk-badging.txt").read_text(), re.M); print(m.group(1) if m else "")')"
           [[ "$PACKAGE_ID" == "$EXPECTED_PACKAGE_ID" ]] || {
             echo "APK package mismatch: expected $EXPECTED_PACKAGE_ID, found $PACKAGE_ID" >&2
             exit 1
