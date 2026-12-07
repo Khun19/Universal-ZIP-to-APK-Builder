@@ -485,22 +485,30 @@ export function ensureFlutterGradleDistribution(
   logs: string[] = [],
 ): boolean {
   const propertiesPath = path.join(androidProjectPath, 'gradle', 'wrapper', 'gradle-wrapper.properties');
-  if (!fs.existsSync(propertiesPath)) throw new Error('Flutter Gradle wrapper properties are missing.');
+  // Flutter can generate wrapper properties during its build; do not reject
+  // otherwise valid Flutter projects before Flutter gets that opportunity.
+  if (!fs.existsSync(propertiesPath)) {
+    logs.push('Gradle Wrapper properties are absent; defer wrapper generation to Flutter.');
+    return false;
+  }
 
   const original = fs.readFileSync(propertiesPath, 'utf8');
   const distributionLine = original.match(/^distributionUrl=(.+)$/m);
   if (!distributionLine) throw new Error('Flutter Gradle wrapper distributionUrl is missing.');
 
   const distributionUrl = distributionLine[1].replace(/\\:/g, ':');
-  const distributionMatch = distributionUrl.match(/gradle-(9\.3\.1)-(all|bin)\.zip(?:$|[?#])/);
-  if (!distributionMatch) {
-    if (/github\.com\/gradle\/gradle-distributions\/releases\/download/i.test(distributionUrl)) {
+  const githubMatch = distributionUrl.match(
+    /^https:\/\/github\.com\/gradle\/gradle-distributions\/releases\/download\/v9\.3\.1\/gradle-9\.3\.1-(all|bin)\.zip(?:[?#].*)?$/i,
+  );
+  if (!githubMatch) {
+    if (/^https:\/\/github\.com\/gradle\/gradle-distributions\/releases\/download\//i.test(distributionUrl)) {
       throw new Error('Refusing an unverified GitHub-hosted Gradle distribution; add the official Gradle SHA-256 before using this version.');
     }
+    // Preserve private mirrors, local distributions, and other user URLs.
     return false;
   }
 
-  const distributionName = 'gradle-' + distributionMatch[1] + '-' + distributionMatch[2] + '.zip';
+  const distributionName = 'gradle-9.3.1-' + githubMatch[1] + '.zip';
   const checksums: Record<string, string> = {
     'gradle-9.3.1-all.zip': '17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43',
     'gradle-9.3.1-bin.zip': 'b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06',
