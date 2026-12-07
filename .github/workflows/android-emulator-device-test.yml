@@ -87,7 +87,7 @@ jobs:
             echo "KVM unavailable; software-emulation fallback may be slow"
           fi
 
-      - name: Install pinned Android SDK packages
+      - name: Install Android SDK packages and record resolved versions
         shell: bash
         run: |
           set -euo pipefail
@@ -95,11 +95,11 @@ jobs:
           # Record the resolved versions rather than comparing against stale pins.
           sdkmanager --install \
             "platform-tools" \
-            "platforms;android-\${ANDROID_API}" \
-            "build-tools;\${ANDROID_BUILD_TOOLS}" \
+            "platforms;android-${ANDROID_API}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
             "ndk;26.1.10909125" \
             "emulator" \
-            "\${ANDROID_IMAGE}"
+            "${ANDROID_IMAGE}"
           mkdir -p .ci-evidence
           sdkmanager --list_installed | tee .ci-evidence/android-sdk-installed-packages.txt
           python3 - <<'PY'
