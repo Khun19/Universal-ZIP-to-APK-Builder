@@ -1,6 +1,9 @@
 name: Android Emulator Device Test
 
 on:
+  push:
+    branches:
+      - feat/m6-community-chat-demo-mainline
   pull_request:
     branches: [main]
     paths:
@@ -13,7 +16,6 @@ on:
       - 'pnpm-workspace.yaml'
       - '.github/workflows/android-emulator-device-test.yml'
       - 'docs/ANDROID-EMULATOR-REQUIREMENTS.md'
-      - '.github/workflows/community-chat-demo-builder-apk.yml'
       - 'docs/TEST-MATRIX.md'
       - 'docs/VALIDATION-WORKFLOW.md'
   workflow_dispatch:
