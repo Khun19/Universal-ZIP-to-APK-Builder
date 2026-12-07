@@ -285,6 +285,12 @@ jobs:
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
           mkdir -p trusted-evidence
           cp "$APK" trusted-evidence/rz-studio-v2.apk
+          COPIED_APK_SHA256="$(sha256sum trusted-evidence/rz-studio-v2.apk | awk '{print $1}')"
+          [[ "$COPIED_APK_SHA256" == "$APK_SHA256" ]] || {
+            echo "APK digest changed while preparing the verified artifact" >&2
+            exit 1
+          }
+          APK_SHA256="$COPIED_APK_SHA256"
           cp apk-zip-integrity.txt apk-entries.txt apk-badging.txt trusted-evidence/
           printf '%s  %s\n' "$APK_SHA256" "rz-studio-v2.apk" > trusted-evidence/apk.sha256
           export APK_SHA256 APK_BYTES PACKAGE_ID
