@@ -99,6 +99,8 @@ jobs:
             echo "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
             echo "$ANDROID_HOME/cmdline-tools/latest/bin"
           } >> "$GITHUB_PATH"
+          # GITHUB_PATH affects later steps only; expose aapt in this shell too.
+          export PATH="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS:$PATH"
           java -version
           node --version
           pnpm --version
