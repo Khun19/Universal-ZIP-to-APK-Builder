@@ -3,6 +3,7 @@ name: Android Emulator Device Test
 on:
   # Canonical Community Chat sample build plus Emulator acceptance; the former
   # standalone APK-only workflow has been consolidated into this pipeline.
+  # This job builds and tests its own APK without restoring a shared Gradle cache.
   push:
     branches:
       - feat/m6-community-chat-demo-mainline
