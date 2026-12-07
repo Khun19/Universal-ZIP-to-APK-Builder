@@ -276,6 +276,54 @@ jobs:
             echo "Candidate APK exceeds 1 GiB inspection limit" >&2
             exit 1
           }
+          # Inspect central-directory metadata before any decompression. The build
+          # runner is untrusted, so reject oversized ZIP expansion and pathological
+          # entry counts before unzip -t or aapt reads the candidate.
+          python3 - "$APK" <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          apk = Path(sys.argv[1])
+          max_entries = 100_000
+          max_entry_bytes = 512 * 1024 * 1024
+          max_total_bytes = 2 * 1024 * 1024 * 1024
+          max_compression_ratio = 1_000
+
+          try:
+              with zipfile.ZipFile(apk) as archive:
+                  entries = archive.infolist()
+                  if len(entries) == 0 or len(entries) > max_entries:
+                      raise SystemExit(f"APK ZIP entry count outside allowed range: {len(entries)}")
+                  names = set()
+                  total_uncompressed = 0
+                  for entry in entries:
+                      if entry.filename in names:
+                          raise SystemExit(f"Duplicate APK ZIP entry: {entry.filename}")
+                      names.add(entry.filename)
+                      if entry.flag_bits & 0x1:
+                          raise SystemExit(f"Encrypted APK ZIP entry is not allowed: {entry.filename}")
+                      if entry.file_size < 0 or entry.compress_size < 0:
+                          raise SystemExit(f"Invalid ZIP size metadata: {entry.filename}")
+                      if entry.file_size > max_entry_bytes:
+                          raise SystemExit(f"APK ZIP entry exceeds 512 MiB: {entry.filename}")
+                      if entry.file_size and entry.compress_size == 0:
+                          raise SystemExit(f"Non-empty APK ZIP entry has zero compressed size: {entry.filename}")
+                      ratio = entry.file_size / max(1, entry.compress_size)
+                      if ratio > max_compression_ratio:
+                          raise SystemExit(f"APK ZIP compression ratio exceeds {max_compression_ratio}:1: {entry.filename}")
+                      total_uncompressed += entry.file_size
+                      if total_uncompressed > max_total_bytes:
+                          raise SystemExit("APK ZIP total uncompressed size exceeds 2 GiB")
+                  if "AndroidManifest.xml" not in names:
+                      raise SystemExit("APK ZIP is missing AndroidManifest.xml")
+                  print(
+                      f"APK ZIP metadata accepted: {len(entries)} entries, "
+                      f"{total_uncompressed} uncompressed bytes"
+                  )
+          except zipfile.BadZipFile as error:
+              raise SystemExit(f"Invalid APK ZIP central directory: {error}") from error
+          PY
           unzip -t "$APK" > apk-zip-integrity.txt
           # Buffer the listing first: grep -q can close a pipe early and cause unzip
           # to exit with SIGPIPE when pipefail is enabled.
