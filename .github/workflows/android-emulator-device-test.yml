@@ -125,7 +125,7 @@ jobs:
           Path(".ci-evidence/android-sdk-tool-versions.txt").write_text(
               "".join(f"{k}={installed[k]}\n" for k in sorted(required))
           )
-          PY  PY
+          PY
           # Make SDK executables available in this step as well as later steps.
           export PATH="${ANDROID_HOME}/emulator:${ANDROID_HOME}/platform-tools:${ANDROID_HOME}/cmdline-tools/latest/bin:${PATH}"
           {
