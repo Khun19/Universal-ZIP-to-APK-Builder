@@ -472,6 +472,66 @@ function isFlutterAndroidProjectCompatible(androidProjectPath: string): boolean 
 }
 
 /**
+ * Flutter 3.47.4 generates a Gradle 9.3.1 wrapper that points at a GitHub
+ * Release asset. GitHub Actions runners can receive HTTP 403 from that host.
+ * Use Gradle's official distribution CDN directly and pin the published
+ * SHA-256 so the alternate URL does not weaken supply-chain verification.
+ *
+ * Unknown Gradle versions are deliberately not rewritten without an
+ * independently reviewed checksum.
+ */
+export function ensureFlutterGradleDistribution(
+  androidProjectPath: string,
+  logs: string[] = [],
+): boolean {
+  const propertiesPath = path.join(androidProjectPath, 'gradle', 'wrapper', 'gradle-wrapper.properties');
+  // Flutter can generate wrapper properties during its build; do not reject
+  // otherwise valid Flutter projects before Flutter gets that opportunity.
+  if (!fs.existsSync(propertiesPath)) {
+    logs.push('Gradle Wrapper properties are absent; defer wrapper generation to Flutter.');
+    return false;
+  }
+
+  const original = fs.readFileSync(propertiesPath, 'utf8');
+  const distributionLine = original.match(/^distributionUrl=(.+)$/m);
+  if (!distributionLine) throw new Error('Flutter Gradle wrapper distributionUrl is missing.');
+
+  const distributionUrl = distributionLine[1].replace(/\\:/g, ':');
+  const githubMatch = distributionUrl.match(
+    /^https:\/\/github\.com\/gradle\/gradle-distributions\/releases\/download\/v9\.3\.1\/gradle-9\.3\.1-(all|bin)\.zip(?:[?#].*)?$/i,
+  );
+  if (!githubMatch) {
+    if (/^https:\/\/github\.com\/gradle\/gradle-distributions\/releases\/download\//i.test(distributionUrl)) {
+      throw new Error('Refusing an unverified GitHub-hosted Gradle distribution; add the official Gradle SHA-256 before using this version.');
+    }
+    // Preserve private mirrors, local distributions, and other user URLs.
+    return false;
+  }
+
+  const distributionName = 'gradle-9.3.1-' + githubMatch[1] + '.zip';
+  const checksums: Record<string, string> = {
+    'gradle-9.3.1-all.zip': '17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43',
+    'gradle-9.3.1-bin.zip': 'b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06',
+  };
+  const expectedChecksum = checksums[distributionName];
+  const existingChecksum = original.match(/^distributionSha256Sum=(\S+)$/m)?.[1];
+  if (existingChecksum && existingChecksum.toLowerCase() !== expectedChecksum) {
+    throw new Error('Gradle ' + distributionName + ' checksum mismatch in wrapper properties; refusing to overwrite it.');
+  }
+
+  const canonicalUrl = 'https\\://downloads.gradle.org/distributions/' + distributionName;
+  let updated = original.replace(/^distributionUrl=.+$/m, 'distributionUrl=' + canonicalUrl);
+  if (!existingChecksum) {
+    updated = updated.trimEnd() + '\ndistributionSha256Sum=' + expectedChecksum + '\n';
+  }
+  if (updated !== original) {
+    fs.writeFileSync(propertiesPath, updated);
+    logs.push('Pinned Flutter Gradle wrapper to official CDN ' + distributionName + ' with verified SHA-256.');
+  }
+  return true;
+}
+
+/**
  * Regenerate only android/ using a temporary Flutter scaffold.
  * The original pubspec.yaml, lib/, assets and other project files are not
  * passed through flutter create and therefore cannot be overwritten by it.
@@ -1080,6 +1140,13 @@ export async function executeBuildJob(
         return { success: false, logs, error };
       }
       const flutterAndroidProjectPath = path.join(projectPath, 'android');
+      try {
+        ensureFlutterGradleDistribution(flutterAndroidProjectPath, logs);
+      } catch (wrapperConfigError: any) {
+        const error = wrapperConfigError.message || 'Flutter Gradle distribution configuration failed.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
       const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
       const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
 

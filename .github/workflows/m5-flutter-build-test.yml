@@ -27,7 +27,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -73,6 +72,15 @@ jobs:
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+
+      - name: Isolate Gradle dependency cache for this run
+        shell: bash
+        run: |
+          set -euo pipefail
+          GRADLE_HOME="$RUNNER_TEMP/gradle-user-home-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$GRADLE_HOME"
+          echo "GRADLE_USER_HOME=$GRADLE_HOME" >> "$GITHUB_ENV"
+          echo "Using isolated Gradle cache: $GRADLE_HOME"
 
       - name: Run M5 Flutter pipeline integration
         env:

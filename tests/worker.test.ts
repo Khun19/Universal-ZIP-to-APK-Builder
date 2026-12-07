@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import {
   ensureAapt2Override,
+  ensureFlutterGradleDistribution,
   ensureReferencedDebugKeystore,
   executeBuildJob,
   validateReactNativeApkNativeRuntime,
@@ -225,6 +226,63 @@ test('Copies the user debug keystore for custom native signing configs', () => {
   fs.rmSync(projectPath, { recursive: true, force: true });
 });
 
+
+test('Rewrites Flutter Gradle 9.3.1 GitHub Release URL to official CDN with pinned checksum', () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'flutter-gradle-wrapper-'));
+  const wrapperDir = path.join(projectPath, 'gradle', 'wrapper');
+  fs.mkdirSync(wrapperDir, { recursive: true });
+  const propertiesPath = path.join(wrapperDir, 'gradle-wrapper.properties');
+  fs.writeFileSync(propertiesPath, [
+    'distributionBase=GRADLE_USER_HOME',
+    'distributionPath=wrapper/dists',
+    'distributionUrl=https\://github.com/gradle/gradle-distributions/releases/download/v9.3.1/gradle-9.3.1-all.zip',
+    '',
+  ].join('\n'));
+
+  const logs: string[] = [];
+  assert.strictEqual(ensureFlutterGradleDistribution(projectPath, logs), true);
+  const properties = fs.readFileSync(propertiesPath, 'utf8');
+  assert.ok(properties.includes(String.raw`distributionUrl=https\://downloads.gradle.org/distributions/gradle-9.3.1-all.zip`));
+  assert.ok(properties.includes('distributionSha256Sum=17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43'));
+  assert.ok(logs.some((line) => line.includes('official CDN')));
+  fs.rmSync(projectPath, { recursive: true, force: true });
+});
+
+test('Fails closed for unknown GitHub-hosted Gradle distributions', () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'flutter-gradle-unknown-'));
+  const wrapperDir = path.join(projectPath, 'gradle', 'wrapper');
+  fs.mkdirSync(wrapperDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(wrapperDir, 'gradle-wrapper.properties'),
+    'distributionUrl=https\://github.com/gradle/gradle-distributions/releases/download/v9.4.0/gradle-9.4.0-all.zip\n',
+  );
+  assert.throws(
+    () => ensureFlutterGradleDistribution(projectPath),
+    /unverified GitHub-hosted Gradle distribution/,
+  );
+  fs.rmSync(projectPath, { recursive: true, force: true });
+});
+
+
+test('Preserves custom Gradle 9.3.1 distribution URLs', () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'flutter-gradle-custom-'));
+  const wrapperDir = path.join(projectPath, 'gradle', 'wrapper');
+  fs.mkdirSync(wrapperDir, { recursive: true });
+  const propertiesPath = path.join(wrapperDir, 'gradle-wrapper.properties');
+  const original = 'distributionUrl=https\\://gradle-mirror.example.internal/distributions/gradle-9.3.1-bin.zip\\n';
+  fs.writeFileSync(propertiesPath, original);
+  assert.strictEqual(ensureFlutterGradleDistribution(projectPath), false);
+  assert.strictEqual(fs.readFileSync(propertiesPath, 'utf8'), original);
+  fs.rmSync(projectPath, { recursive: true, force: true });
+});
+
+test('Defers missing Gradle Wrapper properties generation to Flutter', () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'flutter-gradle-missing-wrapper-'));
+  const logs: string[] = [];
+  assert.strictEqual(ensureFlutterGradleDistribution(projectPath, logs), false);
+  assert.ok(logs.some((line) => line.includes('defer wrapper generation to Flutter')));
+  fs.rmSync(projectPath, { recursive: true, force: true });
+});
 test('Recognizes wrapper distribution download failures for local Gradle fallback', () => {
   assert.strictEqual(
     isGradleWrapperBootstrapFailure({
