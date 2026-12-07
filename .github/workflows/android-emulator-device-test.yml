@@ -1,6 +1,8 @@
 name: Android Emulator Device Test
 
 on:
+  # Canonical Community Chat sample build plus Emulator acceptance; the former
+  # standalone APK-only workflow has been consolidated into this pipeline.
   push:
     branches:
       - feat/m6-community-chat-demo-mainline
