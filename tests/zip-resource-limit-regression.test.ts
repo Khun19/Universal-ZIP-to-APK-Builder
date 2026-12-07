@@ -88,3 +88,59 @@ test('independent real-ZIP fixture: compressed archive byte cap rejects', async 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('independent real-ZIP fixture: compression-ratio bomb is rejected before extraction', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const root = tempRoot();
+  try {
+    fs.writeFileSync(path.join(root, 'bomb.txt'), 'A'.repeat(64 * 1024));
+    execFileSync('zip', ['-q', '-9', '-X', 'ratio-bomb.zip', 'bomb.txt'], { cwd: root });
+    const archive = path.join(root, 'ratio-bomb.zip');
+    const destination = path.join(root, 'out');
+    await assert.rejects(
+      inspectZip(archive, { ...smallLimits, maxCompressionRatio: 10, maxEntryBytes: 128 * 1024, maxUncompressedBytes: 128 * 1024 }),
+      /compression ratio exceeds safety limit/i,
+    );
+    assert.equal(fs.existsSync(destination), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('independent real-ZIP fixture: parent-directory traversal is rejected', async () => {
+  const root = tempRoot();
+  try {
+    const archive = createArchive(root, { '../outside.txt': 'blocked' });
+    await assert.rejects(inspectZip(archive, smallLimits), /unsafe archive path/i);
+    assert.equal(fs.existsSync(path.join(root, 'outside.txt')), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('independent real-ZIP fixture: absolute and Windows drive paths are rejected', async () => {
+  const root = tempRoot();
+  try {
+    const absoluteArchive = createArchive(root, { '/tmp/outside.txt': 'blocked' });
+    await assert.rejects(inspectZip(absoluteArchive, smallLimits), /unsafe archive path/i);
+    fs.rmSync(absoluteArchive, { force: true });
+    const driveArchive = createArchive(root, { 'C:/outside.txt': 'blocked' });
+    await assert.rejects(inspectZip(driveArchive, smallLimits), /unsafe archive path/i);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('independent real-ZIP fixture: symbolic-link entries are rejected', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const root = tempRoot();
+  try {
+    fs.writeFileSync(path.join(root, 'target.txt'), 'target');
+    fs.symlinkSync('target.txt', path.join(root, 'link.txt'));
+    execFileSync('zip', ['-q', '-y', 'symlink.zip', 'link.txt'], { cwd: root });
+    await assert.rejects(inspectZip(path.join(root, 'symlink.zip'), smallLimits), /symbolic links and special files/i);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
