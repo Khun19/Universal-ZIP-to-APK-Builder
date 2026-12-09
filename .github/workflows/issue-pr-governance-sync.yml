@@ -2,7 +2,7 @@ name: Issue-PR Governance Sync
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, closed]
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft, closed]
   workflow_run:
     workflows:
       - Ubuntu M6 Build Test
