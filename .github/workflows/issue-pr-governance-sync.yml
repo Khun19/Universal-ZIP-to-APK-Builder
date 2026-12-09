@@ -99,7 +99,7 @@ jobs:
                   const issue = issueResponse.data;
                   const labels = issue.labels.map(label => typeof label === "string" ? label : label.name);
                   const blockers = labels.filter(label => blockedLabels.has(label.toLowerCase()));
-                  issueStates.push({ number, state: issue.state, title: issue.title, blockers });
+                  issueStates.push({ number, state: issue.state, title: issue.title, milestone: issue.milestone?.title || null, blockers });
                 } catch (error) {
                   issueStates.push({ number, state: "unavailable", title: "Issue lookup failed", blockers: ["issue-unavailable"] });
                 }
@@ -114,6 +114,8 @@ jobs:
               if (failed.length) reasons.push(failed.length + " check(s) failed or were cancelled");
               for (const issue of issueStates) {
                 if (issue.blockers.length) reasons.push("Issue #" + issue.number + " has blocker label(s): " + issue.blockers.join(", "));
+                const prMilestone = pr.milestone?.title || null;
+                if (issue.milestone !== prMilestone) reasons.push("Milestone mismatch for Issue #" + issue.number + ": issue=" + (issue.milestone || "none") + ", PR=" + (prMilestone || "none"));
               }
 
               const readiness = reasons.length ? "BLOCKED" : "READY";
@@ -125,9 +127,10 @@ jobs:
                 "- PR: #" + pr.number + " (" + pr.title + ")",
                 "- State: " + pr.state + "; draft: " + pr.draft,
                 "- Base: " + pr.base.ref,
+                "- PR milestone: " + (pr.milestone?.title || "none"),
                 "- Exact head SHA: " + pr.head.sha,
                 "- CI: " + (checks.length - pending.length - failed.length) + "/" + checks.length + " successful/allowed; pending " + pending.length + "; failed " + failed.length,
-                "- Linked issues: " + (issueStates.length ? issueStates.map(i => "#" + i.number + " (" + i.state + ")").join(", ") : "none"),
+                "- Linked issues: " + (issueStates.length ? issueStates.map(i => "#" + i.number + " (" + i.state + "; milestone: " + (i.milestone || "none") + ")").join(", ") : "none"),
                 reasons.length ? "- Blockers: " + reasons.join("; ") : "- Blockers: none detected by this automation",
                 "- This automation never closes an issue. GitHub closing keywords retain their native merge-only behavior.",
                 "- Event: " + context.eventName + "; run: " + context.runId
