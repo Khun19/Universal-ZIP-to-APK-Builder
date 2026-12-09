@@ -1,0 +1,152 @@
+name: Issue-PR Governance Sync
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, closed]
+  workflow_run:
+    workflows:
+      - Ubuntu M6 Build Test
+      - M5 Flutter Build Test
+      - Android Emulator Device Test
+      - Builder Quality Gates
+      - CodeQL Advanced
+      - Ubuntu M4 Vite PWA APK Build Test
+      - M6 Isolated Community Chat Demo ZIP to APK
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  checks: read
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: issue-pr-governance-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  governance:
+    name: Issue-PR sync and merge readiness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Synchronize linked issues and evaluate merge readiness
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const marker = "<!-- issue-pr-governance: " + owner + "/" + repo + " -->";
+            const blockedLabels = new Set([
+              "blocked", "do-not-merge", "security-blocker",
+              "priority: critical", "priority: high", "p0", "p1"
+            ]);
+
+            let prs = [];
+            if (context.eventName === "pull_request") {
+              prs = [context.payload.pull_request];
+            } else {
+              const run = context.payload.workflow_run;
+              const linkedNumbers = (run.pull_requests || []).map(p => p.number);
+              if (linkedNumbers.length) {
+                for (const number of linkedNumbers) {
+                  const response = await github.rest.pulls.get({ owner, repo, pull_number: number });
+                  if (response.data.head.sha === run.head_sha) prs.push(response.data);
+                }
+              } else {
+                const response = await github.paginate(github.rest.pulls.list, {
+                  owner, repo, state: "all", per_page: 100
+                });
+                prs = response.filter(p => p.head.sha === run.head_sha);
+              }
+            }
+
+            if (!prs.length) {
+              core.info("No PR matched this event SHA; nothing to synchronize.");
+              return;
+            }
+
+            let anyBlocked = false;
+            for (const pr of prs) {
+              const body = pr.body || "";
+              const matches = [...body.matchAll(/(?:Closes?|Fixes?|Resolves?|Related|Refs?|Addresses|Partially addresses)\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/gi)];
+              const issueNumbers = [...new Set(matches.map(match => Number(match[1])).filter(n => Number.isInteger(n) && n > 0 && n !== pr.number))];
+
+              const checkResponse = await github.rest.checks.listForRef({
+                owner, repo, ref: pr.head.sha, per_page: 100
+              });
+              const checks = checkResponse.data.check_runs.filter(
+                check => check.name !== "Issue-PR sync and merge readiness"
+              );
+              const pending = checks.filter(check => check.status !== "completed");
+              const failed = checks.filter(check =>
+                check.status === "completed" &&
+                !["success", "skipped", "neutral"].includes(check.conclusion)
+              );
+
+              const issueStates = [];
+              for (const number of issueNumbers) {
+                try {
+                  const issueResponse = await github.rest.issues.get({ owner, repo, issue_number: number });
+                  const issue = issueResponse.data;
+                  const labels = issue.labels.map(label => typeof label === "string" ? label : label.name);
+                  const blockers = labels.filter(label => blockedLabels.has(label.toLowerCase()));
+                  issueStates.push({ number, state: issue.state, title: issue.title, blockers });
+                } catch (error) {
+                  issueStates.push({ number, state: "unavailable", title: "Issue lookup failed", blockers: ["issue-unavailable"] });
+                }
+              }
+
+              const reasons = [];
+              if (pr.state !== "open") reasons.push("PR is not open");
+              if (pr.draft) reasons.push("PR is Draft");
+              if (!issueNumbers.length) reasons.push("No explicit Related/Fixes/Closes issue reference found in PR body");
+              if (!checks.length) reasons.push("No check-runs found for the exact PR head SHA");
+              if (pending.length) reasons.push(pending.length + " check(s) are still pending");
+              if (failed.length) reasons.push(failed.length + " check(s) failed or were cancelled");
+              for (const issue of issueStates) {
+                if (issue.blockers.length) reasons.push("Issue #" + issue.number + " has blocker label(s): " + issue.blockers.join(", "));
+              }
+
+              const readiness = reasons.length ? "BLOCKED" : "READY";
+              if (readiness === "BLOCKED" && pr.state === "open" && !pr.draft) anyBlocked = true;
+
+              const summary = [
+                marker,
+                "### Issue-PR synchronization: " + readiness,
+                "- PR: #" + pr.number + " (" + pr.title + ")",
+                "- State: " + pr.state + "; draft: " + pr.draft,
+                "- Base: " + pr.base.ref,
+                "- Exact head SHA: " + pr.head.sha,
+                "- CI: " + (checks.length - pending.length - failed.length) + "/" + checks.length + " successful/allowed; pending " + pending.length + "; failed " + failed.length,
+                "- Linked issues: " + (issueStates.length ? issueStates.map(i => "#" + i.number + " (" + i.state + ")").join(", ") : "none"),
+                reasons.length ? "- Blockers: " + reasons.join("; ") : "- Blockers: none detected by this automation",
+                "- This automation never closes an issue. GitHub closing keywords retain their native merge-only behavior.",
+                "- Event: " + context.eventName + "; run: " + context.runId
+              ].join("\n");
+
+              for (const issue of issueStates) {
+                if (issue.state === "unavailable") continue;
+                const comments = await github.paginate(github.rest.issues.listComments, {
+                  owner, repo, issue_number: issue.number, per_page: 100
+                });
+                const existing = comments.find(comment =>
+                  comment.user && comment.user.type === "Bot" && comment.body &&
+                  comment.body.includes(marker) && comment.body.includes("- PR: #" + pr.number + " (")
+                );
+                if (existing) {
+                  await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: summary });
+                } else {
+                  await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: summary });
+                }
+              }
+
+              core.info(summary);
+              if (context.eventName === "pull_request" && context.payload.action === "closed" && !pr.merged) {
+                core.info("PR closed without merge; linked issues remain open.");
+              }
+            }
+
+            if (anyBlocked) {
+              core.setFailed("Merge readiness is BLOCKED. Resolve linked issue blockers and exact-head CI before merge.");
+            }
