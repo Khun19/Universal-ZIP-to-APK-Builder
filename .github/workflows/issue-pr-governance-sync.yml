@@ -78,7 +78,8 @@ jobs:
               for (const check of checkResponse.data.check_runs) {
                 if (
                   check.name === "Issue-PR sync and merge readiness" ||
-                  check.name === "Automatic Copilot Pull Request Review"
+                  check.name === "Automatic Copilot Pull Request Review" ||
+                  check.name === "AI: AI Code Review"
                 ) continue;
                 const prior = latestByName.get(check.name);
                 const timestamp = check.completed_at || check.started_at || check.created_at || "";
