@@ -7,15 +7,6 @@ on:
     paths:
       - 'package.json'
       - 'pnpm-workspace.yaml'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/security-lockfile-regeneration.yml'
-  push:
-    branches:
-      - '**'
-    paths:
-      - 'package.json'
-      - 'pnpm-workspace.yaml'
-      - 'pnpm-lock.yaml'
       - '.github/workflows/security-lockfile-regeneration.yml'
   workflow_dispatch:
 
@@ -23,7 +14,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: security-lockfile-${{ github.event.pull_request.head.ref || github.ref }}
+  group: security-lockfile-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
