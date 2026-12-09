@@ -87,3 +87,45 @@ test(
   assert.match(sha256, /^[a-f0-9]{64}$/);
   },
 );
+
+
+test(
+  'builds the tracked React/Vite template into a validated Android APK',
+  { skip: process.env.RUN_ANDROID_INTEGRATION !== '1', timeout: 12 * 60 * 1000 },
+  async () => {
+    const templateDir = path.resolve('./templates/react-vite');
+    const collectFiles = (directory: string, prefix = ''): Array<{ relativePath: string; content: string }> =>
+      fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+        const relativePath = path.posix.join(prefix, entry.name);
+        const absolutePath = path.join(directory, entry.name);
+        if (entry.isDirectory()) return collectFiles(absolutePath, relativePath);
+        return [{
+          relativePath,
+          content: fs.readFileSync(absolutePath, 'utf8'),
+        }];
+      });
+
+    const buildInput = {
+      buildId: 'm4-react-vite-template-android-integration',
+      files: collectFiles(templateDir),
+    };
+    const result = await runBuildPipeline(buildInput);
+
+    assert.strictEqual(result.success, true, result.error || result.logs.join('\\n'));
+    assert.strictEqual(result.projectType, 'React/Vite Web App');
+    assert.strictEqual(result.strategyName, 'web-wrapper');
+    assert.ok(result.outputPath?.endsWith('.apk'));
+    assert.ok(result.outputPath && fs.statSync(result.outputPath).size > 0);
+    assert.ok(result.logs.some((log) => log.includes('Verified real APK')));
+
+    const apkPath = result.outputPath as string;
+    const zipEntries = execFileSync('unzip', ['-Z1', apkPath], { encoding: 'utf8' });
+    assert.match(zipEntries, /^AndroidManifest\\.xml$/m);
+
+    const badging = execFileSync('aapt', ['dump', 'badging', apkPath], { encoding: 'utf8' });
+    assert.match(badging, /^package: name='[^']+'/m);
+
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(apkPath)).digest('hex');
+    assert.match(sha256, /^[a-f0-9]{64}$/);
+  },
+);
