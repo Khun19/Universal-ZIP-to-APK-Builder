@@ -11,7 +11,7 @@ on:
       - '.github/workflows/security-lockfile-regeneration.yml'
   push:
     branches:
-      - security/critical-high-dependency-remediation-20261210
+      - '**'
     paths:
       - 'package.json'
       - 'pnpm-workspace.yaml'
@@ -20,15 +20,36 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: security-lockfile-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   regenerate-and-verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      TARGET_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+      HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
     steps:
-      - name: Checkout exact branch head
+      - name: Checkout exact source head
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Verify exact source identity and safe push target
+        run: |
+          test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          test "$ACTUAL_SHA" = "$EXPECTED_SHA"
+          REMOTE_SHA="$(git ls-remote origin "refs/heads/$TARGET_REF" | cut -f1)"
+          test "$REMOTE_SHA" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$ACTUAL_SHA" | tee source-identity.txt
+          echo "TARGET_REF=$TARGET_REF" | tee -a source-identity.txt
+          node --version
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -37,22 +58,26 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 11.23.0
-      - name: Record source identity
-        run: |
-          echo "SOURCE_SHA=$(git rev-parse HEAD)" | tee source-identity.txt
-          node --version
-          pnpm --version
       - name: Regenerate workspace lockfile from manifests
         run: pnpm install --lockfile-only --no-frozen-lockfile
       - name: Verify regenerated lockfile with frozen install
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Validate diff and checksum
+      - name: Validate and commit regenerated lockfile
         run: |
           git diff --check
           sha256sum pnpm-lock.yaml | tee pnpm-lock.sha256
-          git diff --stat -- pnpm-lock.yaml
+          if ! git diff --quiet -- pnpm-lock.yaml; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pnpm-lock.yaml
+            git commit -m "chore(deps): regenerate pnpm lockfile"
+            git push origin "HEAD:refs/heads/$TARGET_REF"
+          else
+            echo "Lockfile already matches manifests; no commit required."
+          fi
+          echo "LOCKFILE_COMMIT_SHA=$(git rev-parse HEAD)" | tee lockfile-commit.txt
           git status --short
-      - name: Upload regenerated lockfile evidence
+      - name: Upload lockfile regeneration evidence
         uses: actions/upload-artifact@v4
         with:
           name: security-lockfile-regeneration
@@ -60,5 +85,6 @@ jobs:
             pnpm-lock.yaml
             pnpm-lock.sha256
             source-identity.txt
+            lockfile-commit.txt
           if-no-files-found: error
           retention-days: 14
