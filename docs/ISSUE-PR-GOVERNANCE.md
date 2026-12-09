@@ -33,7 +33,8 @@ The Issue-PR Governance Sync workflow listens to PR lifecycle events and complet
 - Reads the exact PR head SHA and its check-runs.
 - Resolves explicit issue references in the PR body (Related / Fixes / Closes / Resolves).
 - Updates one bot-owned audit comment per linked issue with PR state, draft state, head SHA, CI counts, blockers, and run ID.
-- Marks merge readiness BLOCKED when the PR is draft, has no explicit issue link, has pending/failed checks, or a linked issue has a configured blocker label.
+- Includes PR and linked-Issue milestones in the audit comment, and marks merge readiness BLOCKED when those milestones differ.
+- Marks merge readiness BLOCKED when the PR is draft, has no explicit issue link, has pending/failed checks, a linked issue has a configured blocker label, or milestone metadata is inconsistent.
 - Does **not** close issues. Partial work must remain open; GitHub's native closing keywords apply only after a merge into the default branch.
 
 The workflow currently recognizes the repository's canonical M4/M5/M6, Emulator, Quality Gates, CodeQL, and Community Chat workflows. New required CI workflows must be added to this list.
