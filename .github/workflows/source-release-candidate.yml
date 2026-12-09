@@ -38,13 +38,13 @@ jobs:
           const fs = require('node:fs');
           const assert = require('node:assert/strict');
           const source = fs.readFileSync('.github/workflows/source-release-candidate.yml', 'utf8');
-          assert.match(source, /permissions:\\s*contents:\\s*read/);
-          assert.doesNotMatch(source, /contents:\\s*write/);
-          assert.match(source, /actions\\/upload-artifact@v7/);
+          assert.match(source, /permissions:\s*contents:\s*read/);
+          assert.doesNotMatch(source, /contents:\s*write/);
+          assert.match(source, /actions\/upload-artifact@v7/);
           assert.match(source, /git archive/);
           assert.match(source, /SHA256SUMS/);
           assert.match(source, /workflow_dispatch/);
-          assert.doesNotMatch(source, /softprops\\/action-gh-release|gh release create/);
+          assert.doesNotMatch(source, /softprops\/action-gh-release|gh release create/);
           console.log('PASS: source-only release candidate remains read-only and does not publish a GitHub Release.');
           NODE
 
