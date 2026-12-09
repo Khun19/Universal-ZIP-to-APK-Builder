@@ -111,7 +111,7 @@ test(
     };
     const result = await runBuildPipeline(buildInput);
 
-    assert.strictEqual(result.success, true, result.error || result.logs.join('\\n'));
+    assert.strictEqual(result.success, true, result.error || result.logs.join('\n'));
     assert.strictEqual(result.projectType, 'React/Vite Web App');
     assert.strictEqual(result.strategyName, 'web-wrapper');
     assert.ok(result.outputPath?.endsWith('.apk'));
@@ -120,7 +120,7 @@ test(
 
     const apkPath = result.outputPath as string;
     const zipEntries = execFileSync('unzip', ['-Z1', apkPath], { encoding: 'utf8' });
-    assert.match(zipEntries, /^AndroidManifest\\.xml$/m);
+    assert.match(zipEntries, /^AndroidManifest\.xml$/m);
 
     const badging = execFileSync('aapt', ['dump', 'badging', apkPath], { encoding: 'utf8' });
     assert.match(badging, /^package: name='[^']+'/m);
