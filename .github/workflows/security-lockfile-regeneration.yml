@@ -1,6 +1,14 @@
 name: Security Lockfile Regeneration
 
 on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'package.json'
+      - 'pnpm-workspace.yaml'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/security-lockfile-regeneration.yml'
   push:
     branches:
       - security/critical-high-dependency-remediation-20261210
