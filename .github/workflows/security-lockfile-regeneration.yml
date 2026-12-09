@@ -1,0 +1,56 @@
+name: Security Lockfile Regeneration
+
+on:
+  push:
+    branches:
+      - security/critical-high-dependency-remediation-20261210
+    paths:
+      - 'package.json'
+      - 'pnpm-workspace.yaml'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/security-lockfile-regeneration.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regenerate-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact branch head
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.23.0
+      - name: Record source identity
+        run: |
+          echo "SOURCE_SHA=$(git rev-parse HEAD)" | tee source-identity.txt
+          node --version
+          pnpm --version
+      - name: Regenerate workspace lockfile from manifests
+        run: pnpm install --lockfile-only --no-frozen-lockfile
+      - name: Verify regenerated lockfile with frozen install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Validate diff and checksum
+        run: |
+          git diff --check
+          sha256sum pnpm-lock.yaml | tee pnpm-lock.sha256
+          git diff --stat -- pnpm-lock.yaml
+          git status --short
+      - name: Upload regenerated lockfile evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-lockfile-regeneration
+          path: |
+            pnpm-lock.yaml
+            pnpm-lock.sha256
+            source-identity.txt
+          if-no-files-found: error
+          retention-days: 14
