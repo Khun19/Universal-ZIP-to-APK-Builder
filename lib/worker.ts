@@ -53,10 +53,19 @@ function isPathInsideDirectory(directory: string, candidate: string): boolean {
  * Uploaded projects are extracted directly into a child of .workspace. Treat
  * that path as an isolation boundary without depending on host-repository files.
  */
-function isBuilderStagedProject(projectPath: string): boolean {
+function findBuilderStagingRoot(projectPath: string): string | undefined {
   const resolvedProjectPath = path.resolve(projectPath);
-  const stagingDirectory = path.dirname(resolvedProjectPath);
-  return path.basename(stagingDirectory) === '.workspace';
+  let current = resolvedProjectPath;
+  while (true) {
+    if (path.basename(path.dirname(current)) === '.workspace') return current;
+    const parent = path.dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
+}
+
+function isBuilderStagedProject(projectPath: string): boolean {
+  return Boolean(findBuilderStagingRoot(projectPath));
 }
 
 /**
