@@ -125,13 +125,13 @@ jobs:
           missing = sorted(package for package in required if package not in installed)
           invalid = {
               package: version for package, version in installed.items()
-              if not re.fullmatch(r"\\d+(?:\\.\\d+){1,3}", version)
+              if not re.fullmatch(r"\d+(?:\.\d+){1,3}", version)
           }
           if missing or invalid:
               raise SystemExit(f"Android SDK tool installation invalid: missing={missing}, non-stable-or-unparseable={invalid}")
 
           Path(".ci-evidence/android-sdk-tool-versions.txt").write_text(
-              "".join(f"{package}={installed[package]}\\n" for package in sorted(required))
+              "".join(f"{package}={installed[package]}\n" for package in sorted(required))
           )
           PY
           # Make SDK executables available in this step as well as later steps.
