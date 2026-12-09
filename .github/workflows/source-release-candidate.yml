@@ -88,6 +88,7 @@ jobs:
           git archive --format=tar.gz --prefix="universal-zip-to-apk-builder-${RELEASE_TAG}/" --output="release-dist/$ARCHIVE" "$SOURCE_COMMIT"
           ARCHIVE_SHA="$(sha256sum "release-dist/$ARCHIVE" | awk '{print $1}')"
           ARCHIVE_SIZE="$(stat -c '%s' "release-dist/$ARCHIVE")"
+          export ARCHIVE_SHA ARCHIVE_SIZE
           python3 - <<'PY'
           import json, os
           from datetime import datetime, timezone
