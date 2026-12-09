@@ -13,7 +13,6 @@ on:
       - Ubuntu M4 Vite PWA APK Build Test
       - M6 Isolated Community Chat Demo ZIP to APK
     types: [completed]
-    branches: [main]
 
 permissions:
   actions: read
@@ -75,9 +74,18 @@ jobs:
               const checkResponse = await github.rest.checks.listForRef({
                 owner, repo, ref: pr.head.sha, per_page: 100
               });
-              const checks = checkResponse.data.check_runs.filter(
-                check => check.name !== "Issue-PR sync and merge readiness"
-              );
+              const latestByName = new Map();
+              for (const check of checkResponse.data.check_runs) {
+                if (
+                  check.name === "Issue-PR sync and merge readiness" ||
+                  check.name === "Automatic Copilot Pull Request Review"
+                ) continue;
+                const prior = latestByName.get(check.name);
+                const timestamp = check.completed_at || check.started_at || check.created_at || "";
+                const priorTimestamp = prior ? (prior.completed_at || prior.started_at || prior.created_at || "") : "";
+                if (!prior || timestamp >= priorTimestamp) latestByName.set(check.name, check);
+              }
+              const checks = [...latestByName.values()];
               const pending = checks.filter(check => check.status !== "completed");
               const failed = checks.filter(check =>
                 check.status === "completed" &&
