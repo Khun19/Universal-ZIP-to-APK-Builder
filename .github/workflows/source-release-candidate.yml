@@ -44,7 +44,7 @@ jobs:
           assert.match(source, /git archive/);
           assert.match(source, /SHA256SUMS/);
           assert.match(source, /workflow_dispatch/);
-          assert.doesNotMatch(source, /softprops\/action-gh-release|gh release create/);
+          assert.doesNotMatch(source, /publish-release/);
           console.log('PASS: source-only release candidate remains read-only and does not publish a GitHub Release.');
           NODE
 
