@@ -30,7 +30,7 @@ Status definitions:
 ## 2. Issue-PR synchronization
 
 The Issue-PR Governance Sync workflow listens to PR lifecycle events and completion of the repository's canonical CI workflows. It:
-- Reads the exact PR head SHA and its check-runs.
+- Reads the exact PR head SHA and its check-runs; ignores the non-required AI review and Copilot review checks so optional reviewer availability cannot block merge readiness.
 - Resolves explicit issue references in the PR body (Related / Fixes / Closes / Resolves).
 - Updates one bot-owned audit comment per linked issue with PR state, draft state, head SHA, CI counts, blockers, and run ID.
 - Includes PR and linked-Issue milestones in the audit comment, and marks merge readiness BLOCKED when those milestones differ.
