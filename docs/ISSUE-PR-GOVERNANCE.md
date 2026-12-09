@@ -91,4 +91,5 @@ Closing a parent PR without merging requires re-evaluating and re-basing/porting
 - It only recognizes issue links written in the PR body using the documented keywords.
 - It currently treats the configured blocker-label set as authoritative; repository labels must be standardized before enforcement.
 - GitHub workflow-run events are used for the named canonical workflows. Any new CI workflow must be registered here.
-- Validate behavior on a test PR for open, draft, synchronize, CI failure, CI success, close-without-merge, and merge events before making the check required.
+- GitHub only starts a workflow_run-triggered workflow from the default branch. Therefore PR lifecycle behavior can be tested in this draft, but workflow completion synchronization must be tested on a subsequent PR after this workflow is merged to main.
+- Validate behavior on a test PR for open, draft, edited issue references, synchronize, CI failure, CI success, close-without-merge, and merge events before making the check required.
