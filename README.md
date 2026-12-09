@@ -56,6 +56,8 @@ The canonical development contract is defined by these repository documents:
 - **Test/evidence matrix:** `docs/TEST-MATRIX.md`
 - **Build quality/security/evidence standards:** `docs/BUILD-QUALITY-SECURITY-STANDARDS.md`
 - **Architectural decisions:** `docs/ADR/`
+- **Canonical release / deployment / package policy:** [docs/RELEASE-AND-DELIVERY-POLICY.md](docs/RELEASE-AND-DELIVERY-POLICY.md)
+- **Source release candidate workflow:** [.github/workflows/source-release-candidate.yml](.github/workflows/source-release-candidate.yml)
 
 ### Goal Alignment & Deviation Audit
 
