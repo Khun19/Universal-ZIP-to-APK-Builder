@@ -1,4 +1,5 @@
 import { analyzeProjectFiles, validateZipEntry } from './analyzer.ts';
+import { resolveProjectLayout } from './project-layout.ts';
 import { determineBuildStrategy } from './strategy.ts';
 import { executeBuildJob } from './worker.ts';
 import * as fs from 'fs';
