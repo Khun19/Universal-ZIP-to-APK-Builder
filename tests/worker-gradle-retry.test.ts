@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import {
   isGradleCachedPomMissingFailure,
   isGradleMavenRateLimitFailure,
+  ensureMavenCentralMirror,
 } from "../lib/worker.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 test("detects a Gradle cache entry that references a missing local POM", () => {
   const error = new Error(
@@ -26,4 +30,39 @@ test("does not classify unrelated Gradle compilation errors as retryable", () =>
   const error = new Error("Execution failed for task ':app:compileDebugKotlin': compilation error");
   assert.equal(isGradleCachedPomMissingFailure(error), false);
   assert.equal(isGradleMavenRateLimitFailure(error), false);
+});
+
+test("adds a Google-hosted Maven Central mirror to generated Flutter repositories", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "builder-gradle-mirror-"));
+  try {
+    writeFileSync(path.join(root, "settings.gradle"), `pluginManagement {
+  repositories {
+    google()
+    mavenCentral()
+    gradlePluginPortal()
+  }
+}
+dependencyResolutionManagement {
+  repositories {
+    google()
+    mavenCentral()
+  }
+}
+`);
+    writeFileSync(path.join(root, "build.gradle"), `allprojects {
+  repositories {
+    google()
+    mavenCentral()
+  }
+}
+`);
+    assert.equal(ensureMavenCentralMirror(root), true);
+    const settings = readFileSync(path.join(root, "settings.gradle"), "utf8");
+    const build = readFileSync(path.join(root, "build.gradle"), "utf8");
+    assert.equal((settings.match(/maven-central\\.storage-download\\.googleapis\\.com/g) || []).length, 2);
+    assert.equal((build.match(/maven-central\\.storage-download\\.googleapis\\.com/g) || []).length, 1);
+    assert.equal(ensureMavenCentralMirror(root), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
