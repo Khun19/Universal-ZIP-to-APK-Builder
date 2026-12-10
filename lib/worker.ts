@@ -340,7 +340,7 @@ function commandErrorText(error: unknown): string {
 
 export function isGradleCachedPomMissingFailure(error: unknown): boolean {
   const text = commandErrorText(error);
-  return /Could not read ['"]?file:[^\\n'"]+\\.pom['"]? as it does not exist|Could not parse POM [^\\n]+ as it does not exist/i.test(text);
+  return /Could not read ['"]?file:[^\n'"]+\.pom['"]? as it does not exist|Could not parse POM [^\n]+ as it does not exist/i.test(text);
 }
 
 export function isGradleMavenRateLimitFailure(error: unknown): boolean {
