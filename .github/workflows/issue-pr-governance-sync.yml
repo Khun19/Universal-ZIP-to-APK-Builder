@@ -28,7 +28,7 @@ jobs:
   governance:
     name: Issue-PR sync and merge readiness
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Synchronize linked issues and evaluate merge readiness
         uses: actions/github-script@v8
@@ -73,24 +73,46 @@ jobs:
               const matches = [...body.matchAll(/(?:Closes?|Fixes?|Resolves?|Related|Refs?|Addresses|Partially addresses)\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/gi)];
               const issueNumbers = [...new Set(matches.map(match => Number(match[1])).filter(n => Number.isInteger(n) && n > 0 && n !== pr.number))];
 
-              const checkResponse = await github.rest.checks.listForRef({
-                owner, repo, ref: pr.head.sha, per_page: 100
-              });
-              const latestByName = new Map();
-              for (const check of checkResponse.data.check_runs) {
-                if (
-                  check.name === "Issue-PR sync and merge readiness" ||
-                  check.name === "Automatic Copilot Pull Request Review" ||
-                  check.name === "AI: AI Code Review"
-                ) continue;
-                const prior = latestByName.get(check.name);
-                const timestamp = check.completed_at || check.started_at || check.created_at || "";
-                const priorTimestamp = prior ? (prior.completed_at || prior.started_at || prior.created_at || "") : "";
-                if (!prior || timestamp >= priorTimestamp) latestByName.set(check.name, check);
+              const requiredChecks = [
+                "CodeQL Advanced",
+                "Builder Quality Gates",
+                "Ubuntu M4 Vite PWA APK Build Test",
+                "M5 Flutter Build Test",
+                "Ubuntu M6 Build Test"
+              ];
+              const shouldWait = context.eventName === "pull_request" &&
+                ["opened", "reopened", "synchronize", "ready_for_review"].includes(context.payload.action);
+              let latestByName = new Map();
+              let missing = [];
+              let pending = [];
+              for (let attempt = 0; attempt < (shouldWait ? 30 : 1); attempt++) {
+                const checkResponse = await github.rest.checks.listForRef({
+                  owner, repo, ref: pr.head.sha, per_page: 100
+                });
+                latestByName = new Map();
+                for (const check of checkResponse.data.check_runs) {
+                  if (
+                    check.name === "Issue-PR sync and merge readiness" ||
+                    check.name === "Automatic Copilot Pull Request Review" ||
+                    check.name === "AI: AI Code Review"
+                  ) continue;
+                  const prior = latestByName.get(check.name);
+                  const timestamp = check.completed_at || check.started_at || check.created_at || "";
+                  const priorTimestamp = prior ? (prior.completed_at || prior.started_at || prior.created_at || "") : "";
+                  if (!prior || timestamp >= priorTimestamp) latestByName.set(check.name, check);
+                }
+                const observed = [...latestByName.values()];
+                missing = requiredChecks.filter(name => !latestByName.has(name));
+                pending = observed.filter(check => check.status !== "completed");
+                if (missing.length === 0 && pending.length === 0) break;
+                if (attempt < 29) {
+                  core.info("Waiting for exact-head CI completion; missing=" + missing.join(", ") +
+                    "; pending=" + pending.map(check => check.name).join(", "));
+                  await new Promise(resolve => setTimeout(resolve, 20000));
+                }
               }
               const checks = [...latestByName.values()];
-              const pending = checks.filter(check => check.status !== "completed");
-              if (pending.length) anyPending = true;
+              if (pending.length || missing.length) anyPending = true;
               const failed = checks.filter(check =>
                 check.status === "completed" &&
                 !["success", "skipped", "neutral"].includes(check.conclusion)
@@ -115,6 +137,7 @@ jobs:
               if (!issueNumbers.length) reasons.push("No explicit Related/Fixes/Closes issue reference found in PR body");
               if (!checks.length) reasons.push("No check-runs found for the exact PR head SHA");
               if (pending.length) reasons.push(pending.length + " check(s) are still pending");
+              if (missing.length) reasons.push("Required exact-head check(s) not observed: " + missing.join(", "));
               if (failed.length) reasons.push(failed.length + " check(s) failed or were cancelled");
               for (const issue of issueStates) {
                 if (issue.blockers.length) reasons.push("Issue #" + issue.number + " has blocker label(s): " + issue.blockers.join(", "));
@@ -140,7 +163,7 @@ jobs:
                 "- Base: " + pr.base.ref,
                 "- PR milestone: " + (pr.milestone?.title || "none"),
                 "- Exact head SHA: " + pr.head.sha,
-                "- CI: " + (checks.length - pending.length - failed.length) + "/" + checks.length + " successful/allowed; pending " + pending.length + "; failed " + failed.length,
+                "- CI: " + (checks.length - pending.length - failed.length) + "/" + checks.length + " successful/allowed; pending " + pending.length + "; missing required " + missing.length + "; failed " + failed.length,
                 "- Linked issues: " + (issueStates.length ? issueStates.map(i => "#" + i.number + " (" + i.state + "; milestone: " + (i.milestone || "none") + ")").join(", ") : "none"),
                 reasons.length ? "- Blockers: " + reasons.join("; ") : "- Blockers: none detected by this automation",
                 "- This automation never closes an issue. GitHub closing keywords retain their native merge-only behavior.",
@@ -169,10 +192,10 @@ jobs:
               }
             }
 
-            // PR lifecycle events commonly arrive before the required CI matrix
-            // has started or completed. Publish the current state, but do not fail
-            // this check on an expected pending state. Re-evaluate after each
-            // canonical workflow_run completion for the same exact head SHA.
+            // workflow_run triggers from a PR-added workflow cannot run until that
+            // workflow exists on the default branch. For the initial PR, poll the
+            // exact-head required checks directly; workflow_run remains the follow-up
+            // mechanism once this workflow is merged into main.
             if (anyReadyReviewBlocked) {
               core.setFailed("Merge readiness is BLOCKED when the PR is marked Ready for Review. Resolve linked issue blockers and exact-head CI failures first.");
             } else if (context.eventName === "pull_request") {
