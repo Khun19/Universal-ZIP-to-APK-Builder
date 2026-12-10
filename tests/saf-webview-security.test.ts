@@ -8,7 +8,10 @@ test("generated SAF WebView blocks untrusted frames and external content", async
   assert.match(source, /addJavascriptInterface\(new DirectoryBridge\(\), "AndroidDirectoryBridge"\)/);
   assert.match(source, /Content-Security-Policy/);
   assert.match(source, /frame-src 'none'/);
-  assert.match(source, /script-src 'self' 'unsafe-inline'/);
+  assert.match(source, /script-src 'self';/);
+  assert.doesNotMatch(source, /script-src[^;]*'unsafe-inline'/);
+  assert.doesNotMatch(source, /script-src[^;]*'unsafe-eval'/);
+  assert.match(source, /frame-ancestors 'none'/);
   assert.match(source, /safeInterceptRequest\(assetLoader, request\.getUrl\(\)\)/);
   assert.match(source, /if \(clean\.length\(\) == 0\) return false/);
   assert.match(source, /safeInterceptRequest\(assetLoader, Uri\.parse\(url\)\)/);

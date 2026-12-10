@@ -548,7 +548,7 @@ public class MainActivity extends Activity {
                         InputStream stream = assets.open("www/" + path);
                         if (path.endsWith(".html")) {
                             java.util.Map<String, String> headers = new java.util.HashMap<>();
-                            headers.put("Content-Security-Policy", "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
+                            headers.put("Content-Security-Policy", "default-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https:; frame-src 'none'; child-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
                             return new WebResourceResponse(mimeType(path), "UTF-8", 200, "OK", headers, stream);
                         }
                         return new WebResourceResponse(mimeType(path), "UTF-8", stream);
