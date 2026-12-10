@@ -457,6 +457,59 @@ function commandErrorText(error: unknown): string {
     .join('\n');
 }
 
+export function isGradleCachedPomMissingFailure(error: unknown): boolean {
+  const text = commandErrorText(error);
+  return /Could not read ['"]?file:[^\n'"]+\.pom['"]? as it does not exist|Could not parse POM [^\n]+ as it does not exist/i.test(text);
+}
+
+export function isGradleMavenRateLimitFailure(error: unknown): boolean {
+  return /status code 429|Too Many Requests|HTTP 429/i.test(commandErrorText(error));
+}
+
+async function runGradleWithDependencyRecovery(
+  command: string,
+  androidProjectPath: string,
+  environment: NodeJS.ProcessEnv,
+  logs: string[],
+): Promise<{ stdout: string; stderr: string }> {
+  let refreshDependencies = false;
+  let delayMs = 15_000;
+  const maxAttempts = 4;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const attemptCommand = refreshDependencies && !command.includes('--refresh-dependencies')
+      ? command + ' --refresh-dependencies'
+      : command;
+    logs.push(`Gradle dependency recovery attempt ${attempt}/${maxAttempts}: ${attemptCommand}`);
+
+    try {
+      return await execAsync(attemptCommand, {
+        cwd: androidProjectPath,
+        timeout: BUILD_TIMEOUT_MS,
+        env: environment,
+      });
+    } catch (error) {
+      const cacheMetadataMissing = isGradleCachedPomMissingFailure(error);
+      const mavenRateLimited = isGradleMavenRateLimitFailure(error);
+      if ((!cacheMetadataMissing && !mavenRateLimited) || attempt === maxAttempts) {
+        throw error;
+      }
+
+      refreshDependencies = true;
+      if (cacheMetadataMissing) {
+        logs.push('Gradle cache metadata referenced a missing local POM; retrying with --refresh-dependencies.');
+      }
+      if (mavenRateLimited) {
+        logs.push(`Maven Central returned HTTP 429; retrying with --refresh-dependencies after ${delayMs}ms.`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        delayMs *= 2;
+      }
+    }
+  }
+
+  throw new Error('Gradle dependency recovery exhausted without a successful build.');
+}
+
 /**
  * A wrapper bootstrap failure is different from a Gradle project failure.
  * Only the former is safe to retry with the installed Termux Gradle.
@@ -1398,11 +1451,12 @@ export async function executeBuildJob(
       logs.push(`Using Gradle Java runtime: ${gradleEnvironment.JAVA_HOME}`);
     }
     try {
-      const { stdout, stderr } = await execAsync(command, {
-        cwd: androidProjectPath,
-        timeout: BUILD_TIMEOUT_MS,
-        env: gradleEnvironment,
-      });
+      const { stdout, stderr } = await runGradleWithDependencyRecovery(
+        command,
+        androidProjectPath,
+        gradleEnvironment,
+        logs,
+      );
       if (stdout) logs.push(`[Gradle Output]: ${stdout.slice(-2000)}`);
       if (stderr) logs.push(`[Gradle Stderr]: ${stderr.slice(-1000)}`);
     } catch (cmdErr: any) {
@@ -1446,10 +1500,12 @@ export async function executeBuildJob(
 
         const fallbackCommand = 'gradle assembleDebug --no-daemon --stacktrace';
         logs.push(`Executing fallback Gradle command: ${fallbackCommand}`);
-        const fallbackResult = await execAsync(fallbackCommand, {
-          cwd: androidProjectPath,
-          timeout: BUILD_TIMEOUT_MS,
-        });
+        const fallbackResult = await runGradleWithDependencyRecovery(
+          fallbackCommand,
+          androidProjectPath,
+          getGradleEnvironment(androidProjectPath),
+          logs,
+        );
         if (fallbackResult.stdout) {
           logs.push(`[Fallback Gradle Output]: ${String(fallbackResult.stdout).slice(-2000)}`);
         }
