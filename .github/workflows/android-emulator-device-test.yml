@@ -440,6 +440,13 @@ jobs:
           print(f"PASS: no app-specific fatal exception, native signal, or process death for {package}")
           PY
 
+      - name: Run SAF WebView adversarial runtime tests
+        env:
+          RUN_SAF_WEBVIEW_EMULATOR: '1'
+          BUILDER_ENABLE_SAF_WEBVIEW_TESTS: '1'
+          BUILD_TIMEOUT_MS: '3600000'
+        run: pnpm exec tsx --test tests/saf-webview-emulator.test.ts
+
       - name: Finalize Emulator test evidence
         if: always()
         timeout-minutes: 2
