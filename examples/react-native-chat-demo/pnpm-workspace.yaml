@@ -1,15 +1,9 @@
 packages:
   - .
 
-# Preserve the repository's one-day package release-age policy.
-minimumReleaseAge: 1440
-
+# Keep the standalone demo's dependency graph aligned with the root OSV policy.
 overrides:
-  # Keep the standalone React Native fixture lockfile on patched dependency floors.
-  cross-spawn: 7.1.1
-  joi: 17.13.9
-  node-forge: 1.4.4
-  terser: 5.51.3
-  ws@6: 6.2.7
-  ws@7: 7.5.14
-  brace-expansion: 5.0.12
+  fast-xml-parser: 5.12.1
+  glob: 14.0.6
+  image-size: 2.0.3
+  minimatch: 11.0.8
