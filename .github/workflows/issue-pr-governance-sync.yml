@@ -66,6 +66,7 @@ jobs:
             }
 
             let anyBlocked = false;
+            let anyPending = false;
             for (const pr of prs) {
               const body = pr.body || "";
               const matches = [...body.matchAll(/(?:Closes?|Fixes?|Resolves?|Related|Refs?|Addresses|Partially addresses)\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/gi)];
@@ -88,6 +89,7 @@ jobs:
               }
               const checks = [...latestByName.values()];
               const pending = checks.filter(check => check.status !== "completed");
+              if (pending.length) anyPending = true;
               const failed = checks.filter(check =>
                 check.status === "completed" &&
                 !["success", "skipped", "neutral"].includes(check.conclusion)
@@ -165,15 +167,8 @@ jobs:
             // canonical workflow_run completion for the same exact head SHA.
             if (context.eventName === "pull_request") {
               core.info("Lifecycle sync recorded. Readiness enforcement is deferred until CI workflow_run completion.");
-            } else {
-              const hasPending = prs.some(pr => {
-                // The exact-head check list is evaluated above for each PR. A
-                // workflow_run event may still race with other matrix jobs.
-                return false;
-              });
-              if (anyBlocked && !hasPending) {
-                core.setFailed("Merge readiness is BLOCKED after CI completion. Resolve linked issue blockers and exact-head CI before merge.");
-              } else if (anyBlocked) {
-                core.info("Readiness remains BLOCKED while other exact-head checks are pending; a later workflow_run event will reconcile again.");
-              }
+            } else if (anyBlocked && !anyPending) {
+              core.setFailed("Merge readiness is BLOCKED after all exact-head checks completed. Resolve linked issue blockers and CI failures before merge.");
+            } else if (anyBlocked) {
+              core.info("Readiness remains BLOCKED while other exact-head checks are pending; a later workflow_run event will reconcile again.");
             }
