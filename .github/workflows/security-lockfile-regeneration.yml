@@ -8,7 +8,7 @@ on:
       - 'package.json'
       - 'pnpm-workspace.yaml'
       - '.github/workflows/security-lockfile-regeneration.yml'
-  workflow_dispatch:
+      - 'pnpm-lock.yaml'
 
 permissions:
   contents: write
@@ -21,10 +21,11 @@ jobs:
   regenerate-and-verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     env:
-      EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      TARGET_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
-      HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      TARGET_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
     steps:
       - name: Checkout exact source head
         uses: actions/checkout@v4
@@ -33,7 +34,10 @@ jobs:
           fetch-depth: 0
       - name: Verify exact source identity and safe push target
         run: |
+          test "$GITHUB_EVENT_NAME" = "pull_request"
           test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+          test -n "$TARGET_REF"
+          test "$TARGET_REF" != "main"
           ACTUAL_SHA="$(git rev-parse HEAD)"
           test "$ACTUAL_SHA" = "$EXPECTED_SHA"
           REMOTE_SHA="$(git ls-remote origin "refs/heads/$TARGET_REF" | cut -f1)"
