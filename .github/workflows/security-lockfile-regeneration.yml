@@ -9,6 +9,9 @@ on:
       - 'pnpm-workspace.yaml'
       - '.github/workflows/security-lockfile-regeneration.yml'
       - 'pnpm-lock.yaml'
+      - 'examples/react-native-chat-demo/package.json'
+      - 'examples/react-native-chat-demo/pnpm-workspace.yaml'
+      - 'examples/react-native-chat-demo/pnpm-lock.yaml'
 
 permissions:
   contents: write
@@ -53,22 +56,26 @@ jobs:
         uses: pnpm/action-setup@v6
         with:
           version: 11.23.0
-      - name: Regenerate workspace lockfile from manifests
-        run: pnpm install --lockfile-only --no-frozen-lockfile
-      - name: Verify regenerated lockfile with frozen install
-        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Regenerate root and standalone example lockfiles
+        run: |
+          pnpm install --lockfile-only --no-frozen-lockfile
+          (cd examples/react-native-chat-demo && pnpm install --lockfile-only --no-frozen-lockfile)
+      - name: Verify regenerated lockfiles with frozen installs
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          (cd examples/react-native-chat-demo && pnpm install --frozen-lockfile --ignore-scripts)
       - name: Validate and commit regenerated lockfile
         run: |
           git diff --check
-          sha256sum pnpm-lock.yaml | tee pnpm-lock.sha256
-          if ! git diff --quiet -- pnpm-lock.yaml; then
+          sha256sum pnpm-lock.yaml examples/react-native-chat-demo/pnpm-lock.yaml | tee pnpm-lock.sha256
+          if ! git diff --quiet -- pnpm-lock.yaml examples/react-native-chat-demo/pnpm-lock.yaml; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add pnpm-lock.yaml
-            git commit -m "chore(deps): regenerate pnpm lockfile"
+            git add pnpm-lock.yaml examples/react-native-chat-demo/pnpm-lock.yaml
+            git commit -m "chore(deps): regenerate root and example pnpm lockfiles"
             git push origin "HEAD:refs/heads/$TARGET_REF"
           else
-            echo "Lockfile already matches manifests; no commit required."
+            echo "Both lockfiles already match manifests; no commit required."
           fi
           echo "LOCKFILE_COMMIT_SHA=$(git rev-parse HEAD)" | tee lockfile-commit.txt
           git status --short
@@ -78,6 +85,7 @@ jobs:
           name: security-lockfile-regeneration
           path: |
             pnpm-lock.yaml
+            examples/react-native-chat-demo/pnpm-lock.yaml
             pnpm-lock.sha256
             source-identity.txt
             lockfile-commit.txt

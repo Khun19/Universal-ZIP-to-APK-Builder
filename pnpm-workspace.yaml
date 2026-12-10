@@ -171,6 +171,27 @@ overrides:
   "@esbuild-kit/esm-loader": "npm:tsx@^4.21.0"
   esbuild: "0.28.1"
 
+
+  # OSV-verified patched transitive dependency floors (2026-12-10).
+  body-parser: 2.4.0
+  brace-expansion: 5.0.10
+  cross-spawn: 7.1.0
+  fast-uri: 3.1.9
+  joi: 17.13.9
+  js-yaml: 4.3.2
+  markdown-it: 14.3.3
+  multer: 2.5.0
+  node-forge: 1.4.4
+  postcss-selector-parser: 6.1.5
+  proxy-addr: 2.0.8
+  qs: 6.16.1
+  shell-quote: 1.11.0
+  source-map-js: 1.2.2
+  terser: 5.51.3
+  vite: 7.3.7
+  ws@6: 6.2.7
+  ws@7: 7.5.14
+
 allowBuilds:
   esbuild: true
   msgpackr-extract: true

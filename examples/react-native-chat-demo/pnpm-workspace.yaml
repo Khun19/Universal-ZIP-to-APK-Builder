@@ -1,0 +1,10 @@
+packages:
+  - .
+
+overrides:
+  # Keep the standalone React Native fixture lockfile on patched dependency floors.
+  cross-spawn: 7.1.0
+  joi: 17.13.9
+  node-forge: 1.4.4
+  terser: 5.51.3
+  ws@6: 6.2.7
