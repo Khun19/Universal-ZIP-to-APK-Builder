@@ -522,6 +522,7 @@ function isFlutterAndroidProjectCompatible(androidProjectPath: string): boolean 
  * Add Google's read-only Maven Central mirror before central repositories in a
  * generated Flutter Android scaffold. This is a bounded network fallback for
  * repeated Maven Central HTTP 429 responses during Flutter's own Gradle build.
+ * Called after regeneration and for already-compatible Flutter Android projects.
  */
 export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
   const files = [
