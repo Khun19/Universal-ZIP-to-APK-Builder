@@ -1,0 +1,167 @@
+name: Builder Source Release Candidate
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/source-release-candidate.yml'
+      - 'docs/RELEASE-AND-DELIVERY-POLICY.md'
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing SemVer tag to validate and package
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: builder-source-release-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-policy:
+    if: github.event_name == 'pull_request'
+    name: Validate source release policy workflow
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check least-privilege release workflow invariants
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const source = fs.readFileSync('.github/workflows/source-release-candidate.yml', 'utf8');
+          assert.match(source, /permissions:\s*contents:\s*read/);
+          assert.doesNotMatch(source, /contents:\s*write/);
+          assert.match(source, /actions\/upload-artifact@v7/);
+          assert.match(source, /git archive/);
+          assert.match(source, /SHA256SUMS/);
+          assert.match(source, /workflow_dispatch/);
+          console.log('PASS: source-only release candidate remains read-only and does not publish a GitHub Release.');
+          NODE
+
+  validate-and-package:
+    if: github.event_name != 'pull_request'
+    name: Validate exact source tag and package source evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout exact release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.13.0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.23.0
+
+      - name: Validate tag and source identity
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]] || {
+            echo "Invalid SemVer release tag: $TAG"
+            exit 1
+          }
+          git fetch --tags --force
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          TAG_COMMIT="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          test "$SOURCE_COMMIT" = "$TAG_COMMIT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "source_commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          node --version
+          pnpm --version
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Unit and regression tests
+        run: pnpm test
+
+      - name: Build workspace
+        run: pnpm run build
+
+      - name: Create source archive, checksum, and provenance
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          SOURCE_COMMIT: ${{ steps.meta.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-dist
+          ARCHIVE="universal-zip-to-apk-builder-source-${RELEASE_TAG}.tar.gz"
+          git archive --format=tar.gz --prefix="universal-zip-to-apk-builder-${RELEASE_TAG}/" --output="release-dist/$ARCHIVE" "$SOURCE_COMMIT"
+          ARCHIVE_SHA="$(sha256sum "release-dist/$ARCHIVE" | awk '{print $1}')"
+          ARCHIVE_SIZE="$(stat -c '%s' "release-dist/$ARCHIVE")"
+          export ARCHIVE_SHA ARCHIVE_SIZE
+          python3 - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          record = {
+              "schema_version": 1,
+              "release_type": "source-only-candidate",
+              "product": "Universal ZIP-to-APK Builder",
+              "tag": os.environ["RELEASE_TAG"],
+              "version": os.environ["RELEASE_VERSION"],
+              "source_commit": os.environ["SOURCE_COMMIT"],
+              "workflow_sha": os.environ["GITHUB_SHA"],
+              "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+              "workflow_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "created_at_utc": datetime.now(timezone.utc).isoformat(),
+              "validation": {
+                  "frozen_dependency_install": "PASS",
+                  "typecheck": "PASS",
+                  "unit_and_regression_tests": "PASS",
+                  "workspace_build": "PASS"
+              },
+              "source_archive": {
+                  "name": "universal-zip-to-apk-builder-source-" + os.environ["RELEASE_TAG"] + ".tar.gz",
+                  "size_bytes": int(os.environ["ARCHIVE_SIZE"]),
+                  "sha256": os.environ["ARCHIVE_SHA"]
+              },
+              "apk_included": False,
+              "public_release_published": False,
+              "deployment_created": False,
+              "limitations": [
+                  "This is a source-only candidate artifact, not a published GitHub Release.",
+                  "No Builder APK or physical-device acceptance is implied.",
+                  "Framework support remains limited to individually accepted evidence."
+              ]
+          }
+          Path("release-dist/release-provenance.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+          PY
+          (cd release-dist && sha256sum "$ARCHIVE" release-provenance.json > SHA256SUMS)
+          (cd release-dist && sha256sum --check SHA256SUMS)
+
+      - name: Upload source release candidate
+        uses: actions/upload-artifact@v7
+        with:
+          name: builder-source-release-candidate-${{ steps.meta.outputs.tag }}-${{ github.run_id }}
+          path: release-dist/*
+          if-no-files-found: error
+          retention-days: 30
