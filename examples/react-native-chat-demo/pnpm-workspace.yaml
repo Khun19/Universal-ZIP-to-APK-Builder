@@ -11,3 +11,4 @@ overrides:
   node-forge: 1.4.4
   terser: 5.51.3
   ws@6: 6.2.7
+  ws@7: 7.5.14
