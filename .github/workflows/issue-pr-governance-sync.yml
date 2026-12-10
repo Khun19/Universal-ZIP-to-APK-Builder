@@ -67,6 +67,7 @@ jobs:
 
             let anyBlocked = false;
             let anyPending = false;
+            let anyReadyReviewBlocked = false;
             for (const pr of prs) {
               const body = pr.body || "";
               const matches = [...body.matchAll(/(?:Closes?|Fixes?|Resolves?|Related|Refs?|Addresses|Partially addresses)\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/gi)];
@@ -123,6 +124,13 @@ jobs:
 
               const readiness = reasons.length ? "BLOCKED" : "READY";
               if (readiness === "BLOCKED" && pr.state === "open" && !pr.draft) anyBlocked = true;
+              if (
+                context.eventName === "pull_request" &&
+                context.payload.action === "ready_for_review" &&
+                readiness === "BLOCKED" &&
+                checks.length > 0 &&
+                pending.length === 0
+              ) anyReadyReviewBlocked = true;
 
               const summary = [
                 marker,
@@ -165,8 +173,10 @@ jobs:
             // has started or completed. Publish the current state, but do not fail
             // this check on an expected pending state. Re-evaluate after each
             // canonical workflow_run completion for the same exact head SHA.
-            if (context.eventName === "pull_request") {
-              core.info("Lifecycle sync recorded. Readiness enforcement is deferred until CI workflow_run completion.");
+            if (anyReadyReviewBlocked) {
+              core.setFailed("Merge readiness is BLOCKED when the PR is marked Ready for Review. Resolve linked issue blockers and exact-head CI failures first.");
+            } else if (context.eventName === "pull_request") {
+              core.info("Lifecycle sync recorded. Readiness enforcement is deferred until exact-head CI completion, except that ready_for_review rechecks completed exact-head results.");
             } else if (anyBlocked && !anyPending) {
               core.setFailed("Merge readiness is BLOCKED after all exact-head checks completed. Resolve linked issue blockers and CI failures before merge.");
             } else if (anyBlocked) {
