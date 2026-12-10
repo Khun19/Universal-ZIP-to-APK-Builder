@@ -89,6 +89,8 @@ jobs:
               let latestByName = new Map();
               let missing = [];
               let pending = [];
+              core.info("Starting exact-head required-check polling for PR #" + pr.number +
+                " at " + pr.head.sha + "; maximum wait " + (shouldWait ? "10 minutes" : "single read"));
               for (let attempt = 0; attempt < (shouldWait ? 30 : 1); attempt++) {
                 const checkResponse = await github.rest.checks.listForRef({
                   owner, repo, ref: pr.head.sha, per_page: 100
@@ -154,9 +156,7 @@ jobs:
               if (
                 context.eventName === "pull_request" &&
                 context.payload.action === "ready_for_review" &&
-                readiness === "BLOCKED" &&
-                checks.length > 0 &&
-                pending.length === 0
+                readiness === "BLOCKED"
               ) anyReadyReviewBlocked = true;
 
               const summary = [
