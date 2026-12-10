@@ -14,6 +14,11 @@ test("generated SAF WebView blocks untrusted frames and external content", async
   assert.match(source, /frame-ancestors 'none'/);
   assert.match(source, /safeInterceptRequest\(assetLoader, request\.getUrl\(\)\)/);
   assert.match(source, /if \(clean\.length\(\) == 0\) return false/);
+  assert.ok(source.includes('normalized.startsWith("/")'));
+  assert.ok(source.includes('normalized.indexOf(0) >= 0'));
+  assert.ok(source.includes('normalized.matches("^[A-Za-z]:.*")'));
+  assert.ok(source.includes("BUILDER_ENABLE_SAF_WEBVIEW_TESTS"));
+  assert.ok(source.includes("WebViewSecurityRuntimeTest.java"));
   assert.match(source, /safeInterceptRequest\(assetLoader, Uri\.parse\(url\)\)/);
   assert.match(source, /appassets\.androidplatform\.net/);
   assert.match(source, /shouldOverrideUrlLoading/);

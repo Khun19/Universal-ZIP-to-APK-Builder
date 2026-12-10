@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import AdmZip from "adm-zip";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { safeExtractAdmZip } from "../lib/security/src/index.ts";
-import { handleBuildRequest } from "../lib/server.ts";
+import { handleBuildRequest, type BuildResponse } from "../lib/server.ts";
 
 const enabled = process.env.RUN_SAF_WEBVIEW_EMULATOR === "1";
 
@@ -49,7 +50,7 @@ test(
 
     const priorTestFlag = process.env.BUILDER_ENABLE_SAF_WEBVIEW_TESTS;
     process.env.BUILDER_ENABLE_SAF_WEBVIEW_TESTS = "1";
-    let build;
+    let build: BuildResponse | undefined;
     try {
       for (let attempt = 1; attempt <= 3; attempt++) {
         build = await handleBuildRequest({
@@ -73,18 +74,18 @@ test(
     assert.ok(build.outputPath?.endsWith(".apk"));
     const apkPath = build.outputPath as string;
     const badging = execFileSync("aapt", ["dump", "badging", apkPath], { encoding: "utf8" });
-    assert.match(badging, new RegExp("package: name='" + packageId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "'"));
+    assert.ok(badging.includes("package: name='" + packageId + "'"), badging);
     const apkBytes = await readFile(apkPath);
     const apkSha256 = createHash("sha256").update(apkBytes).digest("hex");
 
     let androidProjectPath = path.dirname(apkPath);
     while (
       androidProjectPath !== path.dirname(androidProjectPath) &&
-      !await import("node:fs").then(fs => fs.existsSync(path.join(androidProjectPath, "settings.gradle")))
+      !existsSync(path.join(androidProjectPath, "settings.gradle"))
     ) {
       androidProjectPath = path.dirname(androidProjectPath);
     }
-    assert.ok(await import("node:fs").then(fs => fs.existsSync(path.join(androidProjectPath, "settings.gradle"))),
+    assert.ok(existsSync(path.join(androidProjectPath, "settings.gradle")),
       "Generated Android Gradle project root was not found");
 
     assert.equal(execFileSync("adb", ["get-state"], { encoding: "utf8" }).trim(), "device");
