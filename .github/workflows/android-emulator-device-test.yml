@@ -99,6 +99,9 @@ jobs:
             "platform-tools" \
             "platforms;android-${ANDROID_API}" \
             "build-tools;${ANDROID_BUILD_TOOLS}" \
+            # Generated WebView template still targets API 34; install its compile platform alongside the API 35 runtime.
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
             "ndk;26.1.10909125" \
             "emulator" \
             "${ANDROID_IMAGE}"
