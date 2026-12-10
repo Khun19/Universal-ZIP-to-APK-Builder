@@ -457,7 +457,8 @@ public class MainActivity extends Activity {
         private String cleanPath(String value) {
             if (value == null || value.length() == 0) return "";
             String normalized = value.replace('\\\\', '/');
-            while (normalized.startsWith("/")) normalized = normalized.substring(1);
+            if (normalized.startsWith("/") || normalized.indexOf(0) >= 0
+                    || normalized.matches("^[A-Za-z]:.*")) throw new IllegalArgumentException("Invalid path");
             while (normalized.endsWith("/")) normalized = normalized.substring(0, normalized.length() - 1);
             if (normalized.length() == 0) return "";
             String[] parts = normalized.split("/");
@@ -696,6 +697,7 @@ android {
         applicationId "${packageName}"
         minSdk 24
         targetSdk 34
+        ${process.env.BUILDER_ENABLE_SAF_WEBVIEW_TESTS === "1" ? `testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"` : ""}
         versionCode 1
         versionName "1.0"
     }
@@ -722,6 +724,140 @@ android {
 dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.documentfile:documentfile:1.0.1'
+    ${process.env.BUILDER_ENABLE_SAF_WEBVIEW_TESTS === "1" ? `androidTestImplementation "androidx.test:runner:1.6.2"\n    androidTestImplementation "androidx.test.ext:junit:1.2.1"\n    androidTestImplementation "androidx.test:core:1.6.1"` : ""}
 }`
   );
+  if (process.env.BUILDER_ENABLE_SAF_WEBVIEW_TESTS === '1') {
+    const androidTestJavaDir = path.join(
+      projectDir, 'app/src/androidTest/java', ...packageName.split('.'),
+    );
+    fs.mkdirSync(androidTestJavaDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(androidTestJavaDir, 'WebViewSecurityRuntimeTest.java'),
+      `package ${packageName};
+
+import static org.junit.Assert.*;
+
+import android.webkit.WebView;
+import android.webkit.WebSettings;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Field;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+@RunWith(AndroidJUnit4.class)
+public class WebViewSecurityRuntimeTest {
+    private WebView getWebView(MainActivity activity) throws Exception {
+        Field field = MainActivity.class.getDeclaredField("directoryWebView");
+        field.setAccessible(true);
+        return (WebView) field.get(activity);
+    }
+
+    private String evaluate(WebView view, String script) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<String> result = new AtomicReference<>();
+        view.post(() -> view.evaluateJavascript(script, value -> {
+            result.set(value);
+            latch.countDown();
+        }));
+        assertTrue("WebView JavaScript evaluation timed out", latch.await(20, TimeUnit.SECONDS));
+        return result.get();
+    }
+
+    private Object bridge(MainActivity activity) throws Exception {
+        Class<?> type = Class.forName("${packageName}.MainActivity$DirectoryBridge");
+        Constructor<?> constructor = type.getDeclaredConstructor(MainActivity.class);
+        constructor.setAccessible(true);
+        return constructor.newInstance(activity);
+    }
+
+    private Object invoke(Object target, String method, Class<?>[] types, Object... args) throws Exception {
+        Method callable = target.getClass().getDeclaredMethod(method, types);
+        callable.setAccessible(true);
+        return callable.invoke(target, args);
+    }
+
+    @Test
+    public void blocksInlineScriptExternalNavigationAndRejectsUnsafeSafPaths() throws Exception {
+        ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class);
+        try {
+            AtomicReference<MainActivity> activityRef = new AtomicReference<>();
+            AtomicReference<WebView> webViewRef = new AtomicReference<>();
+            scenario.onActivity(activity -> {
+                activityRef.set(activity);
+                try { webViewRef.set(getWebView(activity)); }
+                catch (Exception error) { throw new RuntimeException(error); }
+            });
+            WebView webView = webViewRef.get();
+            assertNotNull("Generated WebView was not attached", webView);
+
+            String ready = "";
+            for (int attempt = 0; attempt < 30; attempt++) {
+                ready = evaluate(webView, "document.readyState");
+                if ("\\\"complete\\\"".equals(ready)) break;
+                Thread.sleep(500);
+            }
+            assertEquals("WebView page did not finish loading", "\\\"complete\\\"", ready);
+
+            String body = evaluate(webView, "document.body.innerText");
+            assertTrue("Safe page content missing: " + body, body.contains("SAFE_CONTENT"));
+            assertFalse("Inline script executed despite script-src self: " + body, body.contains("INLINE_EXECUTED"));
+            assertFalse("Iframe script escaped the frame policy: " + body, body.contains("FRAME_EXECUTED"));
+
+            evaluate(webView, "document.getElementById('external').click(); 'clicked'");
+            Thread.sleep(1000);
+            AtomicReference<String> currentUrl = new AtomicReference<>();
+            AtomicReference<Boolean> fileAccess = new AtomicReference<>();
+            AtomicReference<Boolean> contentAccess = new AtomicReference<>();
+            AtomicReference<Integer> mixedContent = new AtomicReference<>();
+            scenario.onActivity(activity -> {
+                currentUrl.set(webView.getUrl());
+                fileAccess.set(webView.getSettings().getAllowFileAccess());
+                contentAccess.set(webView.getSettings().getAllowContentAccess());
+                mixedContent.set(webView.getSettings().getMixedContentMode());
+            });
+            assertTrue("External navigation was not blocked: " + currentUrl.get(),
+                currentUrl.get() != null && currentUrl.get().startsWith("https://appassets.androidplatform.net/"));
+            assertFalse("file:// access must be disabled", fileAccess.get());
+            assertFalse("content:// access must be disabled", contentAccess.get());
+            assertEquals("Mixed content must be blocked", WebSettings.MIXED_CONTENT_NEVER_ALLOW,
+                (int) mixedContent.get());
+
+            Object bridge = bridge(activityRef.get());
+            Method cleanPath = bridge.getClass().getDeclaredMethod("cleanPath", String.class);
+            cleanPath.setAccessible(true);
+            assertEquals("folder/file.txt", cleanPath.invoke(bridge, "folder\\\\file.txt"));
+            for (String unsafe : new String[] {"../escape.txt", "folder/../../escape.txt",
+                    "/absolute.txt", "C:\\\\outside.txt"}) {
+                try {
+                    cleanPath.invoke(bridge, unsafe);
+                    fail("Unsafe SAF path was accepted: " + unsafe);
+                } catch (InvocationTargetException expected) {
+                    assertTrue(expected.getCause() instanceof IllegalArgumentException);
+                }
+            }
+            assertFalse((Boolean) invoke(bridge, "remove", new Class<?>[] {String.class}, "../escape.txt"));
+            assertFalse((Boolean) invoke(bridge, "createDirectory", new Class<?>[] {String.class}, "../escape"));
+            assertFalse((Boolean) invoke(bridge, "createFile", new Class<?>[] {String.class, String.class},
+                "../escape.txt", "text/plain"));
+            assertFalse((Boolean) invoke(bridge, "writeFile", new Class<?>[] {String.class, String.class, String.class},
+                "../escape.txt", "VEVTVA==", "text/plain"));
+            assertEquals("", invoke(bridge, "readFile", new Class<?>[] {String.class}, "../escape.txt"));
+            assertEquals("[]", invoke(bridge, "list", new Class<?>[] {String.class}, "../"));
+        } finally {
+            scenario.close();
+        }
+    }
+}
+`
+    );
+  }
+
 }
