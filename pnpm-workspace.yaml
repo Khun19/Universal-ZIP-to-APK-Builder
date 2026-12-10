@@ -194,7 +194,7 @@ overrides:
   fast-xml-parser: 5.12.1
   glob: 14.0.6
   image-size: 2.0.3
-  minimatch: 11.0.8
+  minimatch: 11.0.10
 
 allowBuilds:
   esbuild: true
