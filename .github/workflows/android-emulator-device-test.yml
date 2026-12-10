@@ -95,10 +95,13 @@ jobs:
           # Hosted runners may already contain a newer stable revision than the one
           # previously pinned in this workflow. Record the actual resolved versions
           # in provenance instead of failing on harmless runner-image drift.
+          # Generated WebView template still targets API 34; install its compile platform alongside the API 35 runtime.
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-${ANDROID_API}" \
             "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
             "ndk;26.1.10909125" \
             "emulator" \
             "${ANDROID_IMAGE}"
@@ -440,6 +443,14 @@ jobs:
           print(f"PASS: no app-specific fatal exception, native signal, or process death for {package}")
           PY
 
+      - name: Run SAF WebView adversarial runtime tests
+        id: saf-webview-runtime
+        env:
+          RUN_SAF_WEBVIEW_EMULATOR: '1'
+          BUILDER_ENABLE_SAF_WEBVIEW_TESTS: '1'
+          BUILD_TIMEOUT_MS: '3600000'
+        run: pnpm exec tsx --test tests/saf-webview-emulator.test.ts
+
       - name: Finalize Emulator test evidence
         if: always()
         timeout-minutes: 2
@@ -449,6 +460,7 @@ jobs:
           CREATE_AVD_OUTCOME: ${{ steps.create-avd.outcome }}
           BOOT_EMULATOR_OUTCOME: ${{ steps.boot-emulator.outcome }}
           RUNTIME_TEST_OUTCOME: ${{ steps.runtime-test.outcome }}
+          SAF_WEBVIEW_RUNTIME_OUTCOME: ${{ steps.saf-webview-runtime.outcome }}
         run: python3 scripts/finalize-android-emulator-evidence.py --evidence-dir .ci-evidence
 
       - name: Upload Emulator test evidence

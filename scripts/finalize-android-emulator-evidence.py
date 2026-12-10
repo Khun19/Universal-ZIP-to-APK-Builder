@@ -21,8 +21,13 @@ def determine_status(outcomes: dict[str, str], cancelled: bool) -> tuple[str, st
     ):
         return "FAIL", "A required emulator setup, boot, install, launch, UI, or crash-validation step failed."
     required = ("provenance", "create_avd", "boot_emulator", "runtime_test")
+    if "saf_webview_runtime" in outcomes:
+        required = required + ("saf_webview_runtime",)
     if all(outcomes.get(step) == "success" for step in required):
-        return "PASS", "APK install, launch, UI interactions, and app-specific crash validation completed successfully."
+        reason = "APK install, launch, UI interactions, and app-specific crash validation completed successfully."
+        if "saf_webview_runtime" in outcomes:
+            reason += " SAF WebView adversarial instrumentation also passed."
+        return "PASS", reason
     return "NOT_RUN", "At least one required runtime step was skipped or never started; it was not marked PASS."
 
 
@@ -50,6 +55,12 @@ def finalize_evidence(
                 "install", "launch", "communities-screen", "open-community-chat",
                 "send-local-message", "profile-screen", "app-specific-crash-validation",
             ]
+            if "saf_webview_runtime" in outcomes:
+                record["security_test_scope"] = [
+                    "inline-script-blocking", "srcdoc-frame-blocking", "external-navigation-blocking",
+                    "file-content-access-disabled", "mixed-content-blocking",
+                    "SAF-absolute-path-traversal-rejection", "ungranted-SAF-operation-denial",
+                ]
         write_json_atomic(provenance_path, record)
     else:
         write_json_atomic(
@@ -76,6 +87,9 @@ def main() -> None:
         "runtime_test": os.environ.get("RUNTIME_TEST_OUTCOME", "unknown"),
     }
     cancelled = os.environ.get("CANCELLED", "false").lower() == "true"
+    saf_webview_outcome = os.environ.get("SAF_WEBVIEW_RUNTIME_OUTCOME", "")
+    if saf_webview_outcome:
+        outcomes["saf_webview_runtime"] = saf_webview_outcome
     status, reason = finalize_evidence(args.evidence_dir, outcomes, cancelled)
     print(f"ANDROID_EMULATOR_RUNTIME_STATUS={status}: {reason}")
     if status in {"FAIL", "NOT_RUN"}:

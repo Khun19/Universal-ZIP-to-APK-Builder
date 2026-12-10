@@ -40,6 +40,7 @@ test(
     assert.match(sha256, /^[a-f0-9]{64}$/);
     assert.ok(result.logs.some((log) => log.includes('flutter pub get')));
     assert.ok(result.logs.some((log) => log.includes('flutter build apk --debug')));
+    assert.ok(result.logs.some((log) => log.includes('Google-hosted Maven Central mirror')));
     assert.ok(result.logs.some((log) => log.includes('Verified real Flutter APK')));
   },
 );
