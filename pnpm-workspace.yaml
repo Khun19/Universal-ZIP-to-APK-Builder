@@ -195,6 +195,7 @@ overrides:
   glob: 14.0.6
   image-size: 2.0.3
   minimatch: 11.0.10
+  # Patched for OSV advisory GHSA-3924-r96c-gp9w (fixed in 11.0.10).
 
 allowBuilds:
   esbuild: true
