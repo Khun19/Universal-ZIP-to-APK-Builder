@@ -73,12 +73,16 @@ jobs:
               const matches = [...body.matchAll(/(?:Closes?|Fixes?|Resolves?|Related|Refs?|Addresses|Partially addresses)\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/gi)];
               const issueNumbers = [...new Set(matches.map(match => Number(match[1])).filter(n => Number.isInteger(n) && n > 0 && n !== pr.number))];
 
+              // These are GitHub check-run/job names, not workflow display names.
+              // The exact names are taken from the check-runs API for this repository.
               const requiredChecks = [
-                "CodeQL Advanced",
-                "Builder Quality Gates",
-                "Ubuntu M4 Vite PWA APK Build Test",
-                "M5 Flutter Build Test",
-                "Ubuntu M6 Build Test"
+                "CodeQL",
+                "Analyze (javascript-typescript)",
+                "Analyze (actions)",
+                "Typecheck, unit tests, and workspace build",
+                "Build and validate real M4 APK",
+                "m5-flutter-build",
+                "m6-build-test"
               ];
               const shouldWait = context.eventName === "pull_request" &&
                 ["opened", "reopened", "synchronize", "ready_for_review"].includes(context.payload.action);
