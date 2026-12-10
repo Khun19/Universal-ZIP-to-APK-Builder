@@ -519,6 +519,37 @@ function isFlutterAndroidProjectCompatible(androidProjectPath: string): boolean 
 }
 
 /**
+ * Add Google's read-only Maven Central mirror before central repositories in a
+ * generated Flutter Android scaffold. This is a bounded network fallback for
+ * repeated Maven Central HTTP 429 responses during Flutter's own Gradle build.
+ */
+export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
+  const files = [
+    path.join(androidProjectPath, 'settings.gradle'),
+    path.join(androidProjectPath, 'settings.gradle.kts'),
+    path.join(androidProjectPath, 'build.gradle'),
+    path.join(androidProjectPath, 'build.gradle.kts'),
+  ];
+  let updated = false;
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) continue;
+    let content = fs.readFileSync(filePath, 'utf8');
+    if (content.includes('maven-central.storage-download.googleapis.com')) continue;
+    const kotlinDsl = filePath.endsWith('.kts');
+    const repository = kotlinDsl
+      ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+      : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
+    const next = content.replace(/(\\brepositories\\s*\\{)/g, `$1\\n        ${repository}`);
+    if (next !== content) {
+      fs.writeFileSync(filePath, next);
+      content = next;
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+/**
  * Regenerate only android/ using a temporary Flutter scaffold.
  * The original pubspec.yaml, lib/, assets and other project files are not
  * passed through flutter create and therefore cannot be overwritten by it.
@@ -578,6 +609,9 @@ async function regenerateFlutterAndroidPlatform(
       recursive: true,
       force: true,
     });
+    if (ensureMavenCentralMirror(existingAndroidPath)) {
+      logs.push('Added Google-hosted Maven Central mirror to generated Flutter Gradle repositories.');
+    }
     logs.push('Replaced unsupported android/ with the Flutter SDK-generated Android platform.');
   } catch (error) {
     fs.rmSync(existingAndroidPath, { recursive: true, force: true });
