@@ -112,7 +112,14 @@ test(
       }
     }
     assert.match(instrumentationLog, /BUILD SUCCESSFUL/);
-    assert.match(instrumentationLog, /WebViewSecurityRuntimeTest/);
+    const resultRoot = path.join(androidProjectPath, "app/build/outputs/androidTest-results");
+    const resultFiles = execFileSync("find", [resultRoot, "-type", "f", "-name", "*.xml"], { encoding: "utf8" })
+      .split(/\\r?\\n/).filter(Boolean);
+    assert.ok(resultFiles.length > 0, "Android instrumentation XML results were not produced");
+    const resultXml = (await Promise.all(resultFiles.map(file => readFile(file, "utf8")))).join("\\n");
+    assert.ok(resultXml.includes("WebViewSecurityRuntimeTest"), resultXml);
+    assert.match(resultXml, /failures="0"/);
+    assert.match(resultXml, /tests="1"/);
 
     const outputDir = path.resolve("output");
     const evidenceDir = path.resolve(".ci-evidence");
