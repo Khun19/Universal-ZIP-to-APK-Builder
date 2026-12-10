@@ -441,6 +441,7 @@ jobs:
           PY
 
       - name: Run SAF WebView adversarial runtime tests
+        id: saf-webview-runtime
         env:
           RUN_SAF_WEBVIEW_EMULATOR: '1'
           BUILDER_ENABLE_SAF_WEBVIEW_TESTS: '1'
@@ -456,6 +457,7 @@ jobs:
           CREATE_AVD_OUTCOME: ${{ steps.create-avd.outcome }}
           BOOT_EMULATOR_OUTCOME: ${{ steps.boot-emulator.outcome }}
           RUNTIME_TEST_OUTCOME: ${{ steps.runtime-test.outcome }}
+          SAF_WEBVIEW_RUNTIME_OUTCOME: ${{ steps.saf-webview-runtime.outcome }}
         run: python3 scripts/finalize-android-emulator-evidence.py --evidence-dir .ci-evidence
 
       - name: Upload Emulator test evidence
