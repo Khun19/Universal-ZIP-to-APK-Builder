@@ -1,6 +1,9 @@
 packages:
   - .
 
+# Preserve the repository's one-day package release-age policy.
+minimumReleaseAge: 1440
+
 overrides:
   # Keep the standalone React Native fixture lockfile on patched dependency floors.
   cross-spawn: 7.1.0
