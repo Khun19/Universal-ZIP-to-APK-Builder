@@ -1161,6 +1161,9 @@ export async function executeBuildJob(
         return { success: false, logs, error };
       }
       const flutterAndroidProjectPath = path.join(projectPath, 'android');
+      if (ensureMavenCentralMirror(flutterAndroidProjectPath)) {
+        logs.push('Added Google-hosted Maven Central mirror to Flutter Android repositories.');
+      }
       const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
       const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
 
