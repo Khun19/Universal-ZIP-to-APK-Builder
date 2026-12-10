@@ -539,7 +539,7 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
     const repository = kotlinDsl
       ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
       : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
-    const next = content.replace(/(\\brepositories\\s*\\{)/g, `$1\\n        ${repository}`);
+    const next = content.replace(/(\brepositories\s*\{)/g, `$1\n        ${repository}`);
     if (next !== content) {
       fs.writeFileSync(filePath, next);
       content = next;
