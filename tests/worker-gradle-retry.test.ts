@@ -5,7 +5,7 @@ import {
   isGradleMavenRateLimitFailure,
   ensureMavenCentralMirror,
 } from "../lib/worker.ts";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -59,8 +59,8 @@ dependencyResolutionManagement {
     assert.equal(ensureMavenCentralMirror(root), true);
     const settings = readFileSync(path.join(root, "settings.gradle"), "utf8");
     const build = readFileSync(path.join(root, "build.gradle"), "utf8");
-    assert.equal((settings.match(/maven-central\\.storage-download\\.googleapis\\.com/g) || []).length, 2);
-    assert.equal((build.match(/maven-central\\.storage-download\\.googleapis\\.com/g) || []).length, 1);
+    assert.equal((settings.match(/maven-central\.storage-download\.googleapis\.com/g) || []).length, 2);
+    assert.equal((build.match(/maven-central\.storage-download\.googleapis\.com/g) || []).length, 1);
     assert.equal(ensureMavenCentralMirror(root), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
