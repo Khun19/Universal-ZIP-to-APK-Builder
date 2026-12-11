@@ -23,6 +23,9 @@ def replaceMavenCentral = { repositories ->
 
 gradle.settingsEvaluated { settings ->
     replaceMavenCentral(settings.pluginManagement.repositories)
+    // Kotlin DSL plugin marker artifacts are served by the Gradle Plugin Portal,
+    // not the Maven Central mirror. Preserve this source explicitly.
+    settings.pluginManagement.repositories.gradlePluginPortal()
     try {
         replaceMavenCentral(settings.dependencyResolutionManagement.repositories)
     } catch (Exception ignored) {
