@@ -17,6 +17,7 @@ on:
 permissions:
   actions: read
   checks: read
+  contents: read
   issues: write
   pull-requests: read
 
@@ -30,10 +31,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Checkout governance policy and test fixtures
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Synchronize linked issues and evaluate merge readiness
         uses: actions/github-script@v8
         with:
           script: |
+            const { classifyGovernanceEvent, selectExactHeadPullRequests } = require(process.env.GITHUB_WORKSPACE + "/scripts/issue-pr-governance-policy.cjs");
+            const eventPolicy = classifyGovernanceEvent(context.eventName, context.payload);
             const { owner, repo } = context.repo;
             const marker = "<!-- issue-pr-governance: " + owner + "/" + repo + " -->";
             const blockedLabels = new Set([
@@ -46,17 +54,17 @@ jobs:
               prs = [context.payload.pull_request];
             } else {
               const run = context.payload.workflow_run;
-              const linkedNumbers = (run.pull_requests || []).map(p => p.number);
+              const linkedNumbers = eventPolicy.pullRequestNumbers;
               if (linkedNumbers.length) {
                 for (const number of linkedNumbers) {
                   const response = await github.rest.pulls.get({ owner, repo, pull_number: number });
-                  if (response.data.head.sha === run.head_sha) prs.push(response.data);
+                  if (response.data.head.sha === eventPolicy.headSha) prs.push(response.data);
                 }
               } else {
                 const response = await github.paginate(github.rest.pulls.list, {
                   owner, repo, state: "all", per_page: 100
                 });
-                prs = response.filter(p => p.head.sha === run.head_sha);
+                prs = selectExactHeadPullRequests(response, eventPolicy.headSha);
               }
             }
 
@@ -84,8 +92,7 @@ jobs:
                 "m5-flutter-build",
                 "m6-build-test"
               ];
-              const shouldWait = context.eventName === "pull_request" &&
-                ["opened", "reopened", "synchronize", "ready_for_review"].includes(context.payload.action);
+              const shouldWait = eventPolicy.shouldWait;
               let latestByName = new Map();
               let missing = [];
               let pending = [];
@@ -191,7 +198,7 @@ jobs:
               }
 
               core.info(summary);
-              if (context.eventName === "pull_request" && context.payload.action === "closed" && !pr.merged) {
+              if (eventPolicy.closedWithoutMerge) {
                 core.info("PR closed without merge; linked issues remain open.");
               }
             }
