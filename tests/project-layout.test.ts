@@ -17,6 +17,18 @@ async function put(root: string, relative: string, content: string): Promise<voi
   await writeFile(file, content);
 }
 
+test('detects a Vite project from its config when index.html is absent', async () => withTemp(async root => {
+  await put(root, 'package.json', JSON.stringify({
+    name: 'vite-config-only',
+    dependencies: { react: '18.2.0', vite: '7.3.7' },
+  }));
+  await put(root, 'vite.config.ts', 'export default {};\\n');
+  const layout = resolveProjectLayout(root);
+  assert.equal(layout.status, 'selected');
+  assert.equal(layout.relativeAppRoot, '.');
+  assert.equal(layout.framework, 'React/Vite Web App');
+}));
+
 test('root Expo project remains selected without repacking', async () => withTemp(async root => {
   await put(root, 'package.json', JSON.stringify({ name: 'root-app', dependencies: { expo: '~52.0.0', 'react-native': '0.76.0' } }));
   await put(root, 'app.json', JSON.stringify({ expo: { name: 'Root App' } }));
