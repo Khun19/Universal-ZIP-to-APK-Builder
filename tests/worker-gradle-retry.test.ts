@@ -1,0 +1,29 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  isGradleCachedPomMissingFailure,
+  isGradleMavenRateLimitFailure,
+} from "../lib/worker.ts";
+
+test("detects a Gradle cache entry that references a missing local POM", () => {
+  const error = new Error(
+    "Could not parse POM https://repo.maven.apache.org/maven2/commons-logging/commons-logging/1.2/commons-logging-1.2.pom: " +
+    "Could not read 'file:/home/runner/.gradle/caches/modules-2/files-2.1/org.apache.commons/commons-parent/34/abc/commons-parent-34.pom' as it does not exist.",
+  );
+  assert.equal(isGradleCachedPomMissingFailure(error), true);
+  assert.equal(isGradleMavenRateLimitFailure(error), false);
+});
+
+test("detects Maven Central HTTP 429 responses", () => {
+  const error = new Error(
+    "Could not GET 'https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.9.1/gson-2.9.1.pom'. Received status code 429 from server: Too Many Requests",
+  );
+  assert.equal(isGradleCachedPomMissingFailure(error), false);
+  assert.equal(isGradleMavenRateLimitFailure(error), true);
+});
+
+test("does not classify unrelated Gradle compilation errors as retryable", () => {
+  const error = new Error("Execution failed for task ':app:compileDebugKotlin': compilation error");
+  assert.equal(isGradleCachedPomMissingFailure(error), false);
+  assert.equal(isGradleMavenRateLimitFailure(error), false);
+});

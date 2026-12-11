@@ -394,6 +394,12 @@ def main() -> None:
     # Navigate away from the focused TextInput so React Native unmounts it and
     # Android closes the keyboard. Verify the send handler updated app state
     # before returning to Chat to check the rendered message text.
+    # Sending a message leaves the TextInput focused and the software keyboard open.
+    # Dismiss the IME before tapping the bottom navigation; otherwise the keyboard
+    # can intercept/obscure the Profile tab and the test falsely reports a missing screen.
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(1)
+    root = snapshot(evidence, "03-message-draft-keyboard-dismissed")
     tap_node(root, "Profile")
     root = wait_for_text(evidence, "04-profile-after-send", "Your Demo Profile")
     counter_node = assert_profile_counter(root, "Messages sent", "1")
