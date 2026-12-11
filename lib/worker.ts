@@ -524,13 +524,13 @@ function isFlutterAndroidProjectCompatible(androidProjectPath: string): boolean 
  * repeated Maven Central HTTP 429 responses during Flutter's own Gradle build.
  */
 export function hasGoogleMavenCentralMirror(content: string): boolean {
-  const urls = content.match(/https?:\\/\\/[^'"\\s)]+/g) ?? [];
+  const urls = content.match(/https?:\/\/[^'"\s)]+/g) ?? [];
   return urls.some((candidate) => {
     try {
       const parsed = new URL(candidate);
       return parsed.protocol === 'https:' &&
         parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
-        parsed.pathname.replace(/\\/+$/, '') === '/maven2' &&
+        parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
         !parsed.username &&
         !parsed.password &&
         !parsed.port;
