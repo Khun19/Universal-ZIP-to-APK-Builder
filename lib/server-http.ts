@@ -170,6 +170,10 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
         return;
       }
 
+      const cleanupUploadTemp = () => {
+        const uploadTempPath = path.resolve(uploadTempDir, path.basename(uploadedFile.filepath));
+        if (path.dirname(uploadTempPath) === uploadTempDir) fs.rmSync(uploadTempPath, { force: true });
+      };
       const buildId = `zip-build-${randomUUID()}`;
       const workspaceDir = path.join(process.cwd(), '.workspace', buildId);
       try {
@@ -202,6 +206,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
         );
 
         if (result.success) {
+          cleanupUploadTemp();
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
             message: 'APK Build Successful',
@@ -210,21 +215,17 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
           }));
         } else {
           fs.rmSync(workspaceDir, { recursive: true, force: true });
+          cleanupUploadTemp();
           res.writeHead(500, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'APK Build Failed', logs: result.logs }));
         }
       } catch (error: any) {
         fs.rmSync(workspaceDir, { recursive: true, force: true });
+        cleanupUploadTemp();
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Server Error', details: error.message }));
       } finally {
-        const uploadTempPath = path.resolve(
-          uploadTempDir,
-          path.basename(uploadedFile.filepath),
-        );
-        if (path.dirname(uploadTempPath) === uploadTempDir) {
-          fs.rmSync(uploadTempPath, { force: true });
-        }
+        cleanupUploadTemp();
       }
     });
   } else {

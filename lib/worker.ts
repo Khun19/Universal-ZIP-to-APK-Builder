@@ -338,6 +338,53 @@ function commandErrorText(error: unknown): string {
     .join('\n');
 }
 
+export function isGradleCachedPomMissingFailure(error: unknown): boolean {
+  const text = commandErrorText(error);
+  return /Could not read ['"]?file:[^\n'"]+\.pom['"]? as it does not exist|Could not parse POM [^\n]+ as it does not exist|FileNotFoundException:\s*.*\/\.gradle\/caches\/modules-2\/files-2\.1\/.*\.pom\s*\(No such file or directory\)/i.test(text);
+}
+
+export function isGradleMavenRateLimitFailure(error: unknown): boolean {
+  return /status code 429|Too Many Requests|HTTP 429/i.test(commandErrorText(error));
+}
+
+async function runGradleWithDependencyRecovery(
+  command: string,
+  androidProjectPath: string,
+  environment: NodeJS.ProcessEnv,
+  logs: string[],
+): Promise<{ stdout: string; stderr: string }> {
+  let refreshDependencies = false;
+  let delayMs = 15_000;
+  const maxAttempts = 4;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const attemptCommand = refreshDependencies && !command.includes('--refresh-dependencies')
+      ? command + ' --refresh-dependencies'
+      : command;
+    logs.push(`Gradle dependency recovery attempt ${attempt}/${maxAttempts}: ${attemptCommand}`);
+    try {
+      return await execAsync(attemptCommand, {
+        cwd: androidProjectPath,
+        timeout: BUILD_TIMEOUT_MS,
+        env: environment,
+      });
+    } catch (error) {
+      const cacheMetadataMissing = isGradleCachedPomMissingFailure(error);
+      const mavenRateLimited = isGradleMavenRateLimitFailure(error);
+      if ((!cacheMetadataMissing && !mavenRateLimited) || attempt === maxAttempts) throw error;
+      refreshDependencies = true;
+      if (cacheMetadataMissing) {
+        logs.push('Gradle cache metadata referenced a missing local POM; retrying with --refresh-dependencies.');
+      }
+      if (mavenRateLimited) {
+        logs.push(`Maven Central returned HTTP 429; retrying with --refresh-dependencies after ${delayMs}ms.`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        delayMs *= 2;
+      }
+    }
+  }
+  throw new Error('Gradle dependency recovery exhausted without a successful build.');
+}
+
 /**
  * A wrapper bootstrap failure is different from a Gradle project failure.
  * Only the former is safe to retry with the installed Termux Gradle.
@@ -472,6 +519,54 @@ function isFlutterAndroidProjectCompatible(androidProjectPath: string): boolean 
 }
 
 /**
+ * Add Google's read-only Maven Central mirror before central repositories in a
+ * generated Flutter Android scaffold. This is a bounded network fallback for
+ * repeated Maven Central HTTP 429 responses during Flutter's own Gradle build.
+ */
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const urls = content.match(/https?:\/\/[^'"\s)]+/g) ?? [];
+  return urls.some((candidate) => {
+    try {
+      const parsed = new URL(candidate);
+      return parsed.protocol === 'https:' &&
+        parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
+        parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
+        !parsed.username &&
+        !parsed.password &&
+        !parsed.port;
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
+  const files = [
+    path.join(androidProjectPath, 'settings.gradle'),
+    path.join(androidProjectPath, 'settings.gradle.kts'),
+    path.join(androidProjectPath, 'build.gradle'),
+    path.join(androidProjectPath, 'build.gradle.kts'),
+  ];
+  let updated = false;
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) continue;
+    let content = fs.readFileSync(filePath, 'utf8');
+    if (hasGoogleMavenCentralMirror(content)) continue;
+    const kotlinDsl = filePath.endsWith('.kts');
+    const repository = kotlinDsl
+      ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+      : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
+    const next = content.replace(/(\brepositories\s*\{)/g, `$1\n        ${repository}`);
+    if (next !== content) {
+      fs.writeFileSync(filePath, next);
+      content = next;
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+/**
  * Regenerate only android/ using a temporary Flutter scaffold.
  * The original pubspec.yaml, lib/, assets and other project files are not
  * passed through flutter create and therefore cannot be overwritten by it.
@@ -531,6 +626,9 @@ async function regenerateFlutterAndroidPlatform(
       recursive: true,
       force: true,
     });
+    if (ensureMavenCentralMirror(existingAndroidPath)) {
+      logs.push('Added Google-hosted Maven Central mirror to generated Flutter Gradle repositories.');
+    }
     logs.push('Replaced unsupported android/ with the Flutter SDK-generated Android platform.');
   } catch (error) {
     fs.rmSync(existingAndroidPath, { recursive: true, force: true });
@@ -1080,6 +1178,9 @@ export async function executeBuildJob(
         return { success: false, logs, error };
       }
       const flutterAndroidProjectPath = path.join(projectPath, 'android');
+      if (ensureMavenCentralMirror(flutterAndroidProjectPath)) {
+        logs.push('Added Google-hosted Maven Central mirror to Flutter Android repositories.');
+      }
       const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
       const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
 
@@ -1243,11 +1344,12 @@ export async function executeBuildJob(
       logs.push(`Using Gradle Java runtime: ${gradleEnvironment.JAVA_HOME}`);
     }
     try {
-      const { stdout, stderr } = await execAsync(command, {
-        cwd: androidProjectPath,
-        timeout: BUILD_TIMEOUT_MS,
-        env: gradleEnvironment,
-      });
+      const { stdout, stderr } = await runGradleWithDependencyRecovery(
+        command,
+        androidProjectPath,
+        gradleEnvironment,
+        logs,
+      );
       if (stdout) logs.push(`[Gradle Output]: ${stdout.slice(-2000)}`);
       if (stderr) logs.push(`[Gradle Stderr]: ${stderr.slice(-1000)}`);
     } catch (cmdErr: any) {
@@ -1291,10 +1393,12 @@ export async function executeBuildJob(
 
         const fallbackCommand = 'gradle assembleDebug --no-daemon --stacktrace';
         logs.push(`Executing fallback Gradle command: ${fallbackCommand}`);
-        const fallbackResult = await execAsync(fallbackCommand, {
-          cwd: androidProjectPath,
-          timeout: BUILD_TIMEOUT_MS,
-        });
+        const fallbackResult = await runGradleWithDependencyRecovery(
+          fallbackCommand,
+          androidProjectPath,
+          getGradleEnvironment(androidProjectPath),
+          logs,
+        );
         if (fallbackResult.stdout) {
           logs.push(`[Fallback Gradle Output]: ${String(fallbackResult.stdout).slice(-2000)}`);
         }

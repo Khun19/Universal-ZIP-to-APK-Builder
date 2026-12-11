@@ -1,0 +1,93 @@
+name: Security Lockfile Regeneration
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'package.json'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/security-lockfile-regeneration.yml'
+      - 'pnpm-lock.yaml'
+      - 'examples/react-native-chat-demo/package.json'
+      - 'examples/react-native-chat-demo/pnpm-workspace.yaml'
+      - 'examples/react-native-chat-demo/pnpm-lock.yaml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: security-lockfile-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  regenerate-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      TARGET_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+    steps:
+      - name: Checkout exact source head
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Verify exact source identity and safe push target
+        run: |
+          test "$GITHUB_EVENT_NAME" = "pull_request"
+          test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+          test -n "$TARGET_REF"
+          test "$TARGET_REF" != "main"
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          test "$ACTUAL_SHA" = "$EXPECTED_SHA"
+          REMOTE_SHA="$(git ls-remote origin "refs/heads/$TARGET_REF" | cut -f1)"
+          test "$REMOTE_SHA" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$ACTUAL_SHA" | tee source-identity.txt
+          echo "TARGET_REF=$TARGET_REF" | tee -a source-identity.txt
+          node --version
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.23.0
+      - name: Regenerate root and standalone example lockfiles
+        run: |
+          pnpm install --lockfile-only --no-frozen-lockfile
+          (cd examples/react-native-chat-demo && pnpm install --lockfile-only --no-frozen-lockfile)
+      - name: Verify regenerated lockfiles with frozen installs
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          (cd examples/react-native-chat-demo && pnpm install --frozen-lockfile --ignore-scripts)
+      - name: Validate and commit regenerated lockfile
+        run: |
+          git diff --check
+          sha256sum pnpm-lock.yaml examples/react-native-chat-demo/pnpm-lock.yaml | tee pnpm-lock.sha256
+          if ! git diff --quiet -- pnpm-lock.yaml examples/react-native-chat-demo/pnpm-lock.yaml; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pnpm-lock.yaml examples/react-native-chat-demo/pnpm-lock.yaml
+            git commit -m "chore(deps): regenerate root and example pnpm lockfiles"
+            git push origin "HEAD:refs/heads/$TARGET_REF"
+          else
+            echo "Both lockfiles already match manifests; no commit required."
+          fi
+          echo "LOCKFILE_COMMIT_SHA=$(git rev-parse HEAD)" | tee lockfile-commit.txt
+          git status --short
+      - name: Upload lockfile regeneration evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: security-lockfile-regeneration
+          path: |
+            pnpm-lock.yaml
+            examples/react-native-chat-demo/pnpm-lock.yaml
+            pnpm-lock.sha256
+            source-identity.txt
+            lockfile-commit.txt
+          if-no-files-found: error
+          retention-days: 14

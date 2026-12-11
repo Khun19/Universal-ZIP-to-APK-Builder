@@ -217,13 +217,44 @@ jobs:
           unzip -Z1 "$GITHUB_WORKSPACE/community-chat-demo.zip" | grep -qx 'package.json'
           unzip -Z1 "$GITHUB_WORKSPACE/community-chat-demo.zip" | grep -qx 'android/gradlew'
 
-      - name: Build APK through the actual Builder CLI
+      - name: Build APK through the actual Builder CLI (retry transient Maven Central 429)
         env:
           BUILD_TIMEOUT_MS: '3600000'
         shell: bash
         run: |
-          set -o pipefail
-          pnpm exec tsx lib/cli.ts community-chat-demo.zip 2>&1 | tee community-chat-builder-build.log
+          set -euo pipefail
+          run_with_maven_429_retry() {
+            local attempt=1 max_attempts=4 delay=15 status=0
+            local aggregate_log="community-chat-builder-build.log"
+            : > "$aggregate_log"
+            while (( attempt <= max_attempts )); do
+              local attempt_log="${RUNNER_TEMP}/community-chat-maven-attempt-${GITHUB_RUN_ID}-${attempt}.log"
+              echo "Builder CLI Maven retry: attempt ${attempt}/${max_attempts}"
+              : > "$attempt_log"
+              set +e
+              pnpm exec tsx lib/cli.ts community-chat-demo.zip 2>&1 | tee "$attempt_log"
+              status=${PIPESTATUS[0]}
+              set -e
+              cat "$attempt_log" >> "$aggregate_log"
+              if (( status == 0 )); then
+                echo "Builder CLI completed on attempt ${attempt}."
+                return 0
+              fi
+              if ! grep -Eqi 'status code 429|Too Many Requests|HTTP 429' "$attempt_log"; then
+                echo "Builder CLI failed without an HTTP 429 response; not retrying." >&2
+                return "$status"
+              fi
+              if (( attempt == max_attempts )); then
+                echo "Maven Central HTTP 429 persisted after ${max_attempts} attempts." >&2
+                return "$status"
+              fi
+              echo "Maven Central HTTP 429; waiting ${delay}s before retry."
+              sleep "$delay"
+              delay=$((delay * 2))
+              attempt=$((attempt + 1))
+            done
+          }
+          run_with_maven_429_retry
 
       - name: Validate APK structure and record identity
         id: apk
