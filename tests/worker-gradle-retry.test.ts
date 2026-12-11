@@ -70,7 +70,7 @@ test("spoofed mirror text does not suppress insertion of the trusted repository"
     );
     assert.equal(ensureMavenCentralMirror(root), true);
     const build = readFileSync(path.join(root, "build.gradle"), "utf8");
-    assert.match(build, /https:\\/\\/maven-central\\.storage-download\\.googleapis\\.com\\/maven2\\//);
+    assert.ok(build.includes("https://maven-central.storage-download.googleapis.com/maven2/"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
