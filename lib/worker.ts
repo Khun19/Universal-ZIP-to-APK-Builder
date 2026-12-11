@@ -523,6 +523,23 @@ function isFlutterAndroidProjectCompatible(androidProjectPath: string): boolean 
  * generated Flutter Android scaffold. This is a bounded network fallback for
  * repeated Maven Central HTTP 429 responses during Flutter's own Gradle build.
  */
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const urls = content.match(/https?:\\/\\/[^'"\\s)]+/g) ?? [];
+  return urls.some((candidate) => {
+    try {
+      const parsed = new URL(candidate);
+      return parsed.protocol === 'https:' &&
+        parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
+        parsed.pathname.replace(/\\/+$/, '') === '/maven2' &&
+        !parsed.username &&
+        !parsed.password &&
+        !parsed.port;
+    } catch {
+      return false;
+    }
+  });
+}
+
 export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
   const files = [
     path.join(androidProjectPath, 'settings.gradle'),
@@ -534,7 +551,7 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
   for (const filePath of files) {
     if (!fs.existsSync(filePath)) continue;
     let content = fs.readFileSync(filePath, 'utf8');
-    if (content.includes('maven-central.storage-download.googleapis.com')) continue;
+    if (hasGoogleMavenCentralMirror(content)) continue;
     const kotlinDsl = filePath.endsWith('.kts');
     const repository = kotlinDsl
       ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
