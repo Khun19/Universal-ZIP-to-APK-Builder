@@ -172,9 +172,17 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 
       const buildId = `zip-build-${randomUUID()}`;
       const workspaceDir = path.join(process.cwd(), '.workspace', buildId);
+      const cleanupUploadTemp = () => {
+        const uploadTempPath = path.resolve(uploadTempDir, path.basename(uploadedFile.filepath));
+        if (path.dirname(uploadTempPath) === uploadTempDir) {
+          fs.rmSync(uploadTempPath, { force: true });
+        }
+      };
       try {
         console.log(`\n📦 [${buildId}] Extracting...`);
         const filePaths = await (await import('./security/src/index.ts')).safeExtract(uploadedFile.filepath, workspaceDir);
+        // The uploaded archive is no longer needed after extraction; remove it before the long APK build.
+        cleanupUploadTemp();
         // Read only the root manifest through a fixed, workspace-owned path.
         // Archive entry names are untrusted input and must not be used in filesystem joins.
         const parsedPackageJson: unknown = filePaths.includes('package.json')
@@ -218,13 +226,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Server Error', details: error.message }));
       } finally {
-        const uploadTempPath = path.resolve(
-          uploadTempDir,
-          path.basename(uploadedFile.filepath),
-        );
-        if (path.dirname(uploadTempPath) === uploadTempDir) {
-          fs.rmSync(uploadTempPath, { force: true });
-        }
+        cleanupUploadTemp();
       }
     });
   } else {
