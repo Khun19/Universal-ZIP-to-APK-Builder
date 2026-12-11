@@ -18,6 +18,15 @@ test("detects a Gradle cache entry that references a missing local POM", () => {
   assert.equal(isGradleMavenRateLimitFailure(error), false);
 });
 
+test("detects the exact FileNotFoundException emitted by Gradle for a missing cached AndroidX POM", () => {
+  const error = new Error(
+    "Could not resolve androidx.startup:startup-runtime:1.1.1. " +
+    "Caused by: java.io.FileNotFoundException: /home/runner/.gradle/caches/modules-2/files-2.1/androidx.startup/startup-runtime/1.1.1/1ee5722679a9f73d27bb12d0ed4711745d4345b9/startup-runtime-1.1.1.pom (No such file or directory)",
+  );
+  assert.equal(isGradleCachedPomMissingFailure(error), true);
+  assert.equal(isGradleMavenRateLimitFailure(error), false);
+});
+
 test("detects Maven Central HTTP 429 responses", () => {
   const error = new Error(
     "Could not GET 'https://repo.maven.apache.org/maven2/com/squareup/javapoet/1.10.0/javapoet-1.10.0.pom'. Received status code 429 from server: Too Many Requests",
