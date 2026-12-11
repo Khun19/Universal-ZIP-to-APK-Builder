@@ -4,6 +4,7 @@ import {
   isGradleCachedPomMissingFailure,
   isGradleMavenRateLimitFailure,
   ensureMavenCentralMirror,
+  hasGoogleMavenCentralMirror,
 } from "../lib/worker.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,6 +40,40 @@ test("does not classify unrelated Gradle compilation errors as retryable", () =>
   const error = new Error("Execution failed for task ':app:compileDebugKotlin': compilation error");
   assert.equal(isGradleCachedPomMissingFailure(error), false);
   assert.equal(isGradleMavenRateLimitFailure(error), false);
+});
+
+test("accepts only the exact HTTPS Google Maven mirror host and path", () => {
+  assert.equal(
+    hasGoogleMavenCentralMirror("maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }"),
+    true,
+  );
+  assert.equal(
+    hasGoogleMavenCentralMirror("maven { url 'https://attacker.example/maven-central.storage-download.googleapis.com/maven2/' }"),
+    false,
+  );
+  assert.equal(
+    hasGoogleMavenCentralMirror("maven { url 'https://maven-central.storage-download.googleapis.com.attacker.example/maven2/' }"),
+    false,
+  );
+  assert.equal(
+    hasGoogleMavenCentralMirror("maven { url 'http://maven-central.storage-download.googleapis.com/maven2/' }"),
+    false,
+  );
+});
+
+test("spoofed mirror text does not suppress insertion of the trusted repository", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "builder-gradle-spoofed-mirror-"));
+  try {
+    writeFileSync(
+      path.join(root, "build.gradle"),
+      "repositories { maven { url 'https://attacker.example/maven-central.storage-download.googleapis.com/maven2/' } }\\n",
+    );
+    assert.equal(ensureMavenCentralMirror(root), true);
+    const build = readFileSync(path.join(root, "build.gradle"), "utf8");
+    assert.match(build, /https:\\/\\/maven-central\\.storage-download\\.googleapis\\.com\\/maven2\\//);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("adds a Google-hosted Maven Central mirror to generated Flutter repositories", () => {
