@@ -103,6 +103,9 @@ jobs:
           echo "Source commit: $SOURCE_COMMIT"
           echo "Workflow checkout/merge SHA: $WORKFLOW_SHA"
 
+      - name: Configure Google-hosted Maven Central mirror before settings plugin resolution
+        run: bash scripts/configure-gradle-maven-mirror.sh
+
       - name: Run M6 React Native pipeline test
         run: |
           pnpm exec tsx --test tests/apk-identity-gate.test.ts
