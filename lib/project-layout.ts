@@ -74,7 +74,7 @@ function frameworkFor(root: string, pkg: Record<string, unknown>): { framework: 
   if (android && (fs.existsSync(path.join(root, 'build.gradle')) || fs.existsSync(path.join(root, 'build.gradle.kts')))) {
     return { framework: 'Native Android', score: 88, buildable: true };
   }
-  const hasViteConfig = fs.readdirSync(root, { withFileTypes: true }).some(entry => entry.isFile() && /^vite\\.config\\.[^/]+$/.test(entry.name));
+  const hasViteConfig = fs.readdirSync(root, { withFileTypes: true }).some(entry => entry.isFile() && /^vite\.config\.[^/]+$/.test(entry.name));
   const hasWebEntry = fs.existsSync(path.join(root, 'index.html'));
   if (typeof deps.vite === 'string' && (typeof deps.react === 'string' || hasWebEntry) && (hasWebEntry || hasViteConfig)) {
     return { framework: 'React/Vite Web App', score: 70, buildable: true };
@@ -148,12 +148,12 @@ export function resolveProjectLayout(extractionRoot: string): ProjectLayout {
     });
   }
 
-  // A React Native/Expo app's nested android/ directory is its native
-  // platform project, not a second independent app root. Suppress only this
-  // structural child candidate; independent nested native apps remain ambiguous.
+  // A framework app's nested android/ directory is its native platform
+  // project, not a second independent app root. Independent native apps
+  // outside that exact child path remain ambiguous.
   const embeddedAndroidRoots = new Set(
     candidates
-      .filter(parent => parent.framework === 'React Native' || parent.framework === 'Expo')
+      .filter(parent => parent.framework === 'React Native' || parent.framework === 'Expo' || parent.framework === 'Capacitor' || parent.framework === 'Flutter')
       .map(parent => path.resolve(parent.appRoot, 'android')),
   );
   for (let index = candidates.length - 1; index >= 0; index -= 1) {

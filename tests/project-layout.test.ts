@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -88,6 +88,51 @@ test('nested app dependency installation uses the uploaded pnpm workspace root a
   assert.match(plan.command, /pnpm install/);
   assert.match(plan.command, /--frozen-lockfile/);
 }));
+
+test('Vite config is detected when the app has no root index.html', async () => withTemp(async root => {
+  await put(root, 'package.json', JSON.stringify({
+    name: 'vite-app',
+    dependencies: { vite: '^7.3.0', react: '^19.0.0' },
+  }));
+  await put(root, 'vite.config.ts', 'export default {};\n');
+  const layout = resolveProjectLayout(root);
+  assert.equal(layout.status, 'selected');
+  assert.equal(layout.framework, 'React/Vite Web App');
+}));
+
+test('Capacitor Android platform directory is not treated as a second app root', async () => withTemp(async root => {
+  await put(root, 'package.json', JSON.stringify({
+    name: 'capacitor-app',
+    dependencies: { '@capacitor/core': '^7.0.0', '@capacitor/android': '^7.0.0' },
+  }));
+  await put(root, 'index.html', '<html></html>');
+  await put(root, 'android/settings.gradle', "rootProject.name = 'capacitor-app'\ninclude ':app'\n");
+  await put(root, 'android/build.gradle', 'plugins {}\n');
+  await put(root, 'android/app/build.gradle', "plugins { id 'com.android.application' }\n");
+  const layout = resolveProjectLayout(root);
+  assert.equal(layout.status, 'selected');
+  assert.equal(layout.framework, 'Capacitor');
+  assert.equal(layout.relativeAppRoot, '.');
+}));
+
+test('Flutter Android platform directory is not treated as a second app root', async () => withTemp(async root => {
+  await put(root, 'pubspec.yaml', 'name: flutter_app\n');
+  await put(root, 'lib/main.dart', 'void main() {}\n');
+  await put(root, 'android/settings.gradle', "rootProject.name = 'flutter_app'\ninclude ':app'\n");
+  await put(root, 'android/build.gradle', 'plugins {}\n');
+  await put(root, 'android/app/build.gradle', "plugins { id 'com.android.application' }\n");
+  const layout = resolveProjectLayout(root);
+  assert.equal(layout.status, 'selected');
+  assert.equal(layout.framework, 'Flutter');
+  assert.equal(layout.relativeAppRoot, '.');
+}));
+
+test('workspace recovery never disables frozen lockfiles for untrusted uploads', async () => {
+  const source = await readFile(new URL('../lib/worker.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /--no-frozen-lockfile/);
+  assert.match(source, /frozen-lockfile recovery is disabled for untrusted uploaded projects/);
+});
+
 test('native Android Gradle project without package.json is still detected', async () => withTemp(async root => {
   await put(root, 'settings.gradle', "rootProject.name = 'native-fixture'\ninclude ':app'\n");
   await put(root, 'build.gradle', 'plugins {}\n');
