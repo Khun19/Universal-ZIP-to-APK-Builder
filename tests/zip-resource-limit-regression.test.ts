@@ -18,6 +18,26 @@ function createArchive(root: string, entries: Record<string, string>): string {
   return file;
 }
 
+
+// AdmZip normalizes unsafe names when writing an archive. Rewrite the fixed
+// length filename bytes in both ZIP headers so the fixture contains the exact
+// malicious member name that inspectZip must reject.
+function rewriteZipEntryName(archivePath: string, fromName: string, toName: string): void {
+  const from = Buffer.from(fromName);
+  const to = Buffer.from(toName);
+  assert.equal(from.length, to.length, 'ZIP fixture name rewrite must preserve header lengths');
+  const bytes = fs.readFileSync(archivePath);
+  let offset = 0;
+  let replacements = 0;
+  while ((offset = bytes.indexOf(from, offset)) !== -1) {
+    to.copy(bytes, offset);
+    offset += from.length;
+    replacements += 1;
+  }
+  assert.equal(replacements, 2, 'ZIP member name must be present in local and central directory headers');
+  fs.writeFileSync(archivePath, bytes);
+}
+
 const smallLimits = {
   maxBytes: 1024 * 1024,
   maxFiles: 3,
@@ -111,7 +131,8 @@ test('independent real-ZIP fixture: compression-ratio bomb is rejected before ex
 test('independent real-ZIP fixture: parent-directory traversal is rejected', async () => {
   const root = tempRoot();
   try {
-    const archive = createArchive(root, { '../outside.txt': 'blocked' });
+    const archive = createArchive(root, { 'safe.txt': 'blocked' });
+    rewriteZipEntryName(archive, 'safe.txt', '../a.txt');
     await assert.rejects(inspectZip(archive, smallLimits), /unsafe archive path/i);
     assert.equal(fs.existsSync(path.join(root, 'outside.txt')), false);
   } finally {
@@ -122,10 +143,12 @@ test('independent real-ZIP fixture: parent-directory traversal is rejected', asy
 test('independent real-ZIP fixture: absolute and Windows drive paths are rejected', async () => {
   const root = tempRoot();
   try {
-    const absoluteArchive = createArchive(root, { '/tmp/outside.txt': 'blocked' });
+    const absoluteArchive = createArchive(root, { 'safe.txt': 'blocked' });
+    rewriteZipEntryName(absoluteArchive, 'safe.txt', '///a.txt');
     await assert.rejects(inspectZip(absoluteArchive, smallLimits), /unsafe archive path/i);
     fs.rmSync(absoluteArchive, { force: true });
-    const driveArchive = createArchive(root, { 'C:/outside.txt': 'blocked' });
+    const driveArchive = createArchive(root, { 'safe.txt': 'blocked' });
+    rewriteZipEntryName(driveArchive, 'safe.txt', 'C:/a.txt');
     await assert.rejects(inspectZip(driveArchive, smallLimits), /unsafe archive path/i);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
