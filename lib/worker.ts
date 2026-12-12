@@ -518,6 +518,24 @@ function isFlutterAndroidProjectCompatible(androidProjectPath: string): boolean 
     /dev\.flutter\.flutter-gradle-plugin/.test(appBuildText);
 }
 
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const candidates = content.match(/https:\/\/[^\s"'<>]+/g) ?? [];
+  return candidates.some((raw) => {
+    const candidate = raw.replace(/[),;]+$/, '');
+    try {
+      const url = new URL(candidate);
+      return url.protocol === 'https:' &&
+        url.hostname === 'maven-central.storage-download.googleapis.com' &&
+        url.port === '' &&
+        url.username === '' &&
+        url.password === '' &&
+        url.pathname.startsWith('/maven2/');
+    } catch {
+      return false;
+    }
+  });
+}
+
 /**
  * Add Google's read-only Maven Central mirror before central repositories in a
  * generated Flutter Android scaffold. This is a bounded network fallback for
@@ -535,7 +553,7 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
   for (const filePath of files) {
     if (!fs.existsSync(filePath)) continue;
     let content = fs.readFileSync(filePath, 'utf8');
-    if (content.includes('maven-central.storage-download.googleapis.com')) continue;
+    if (hasGoogleMavenCentralMirror(content)) continue;
     const kotlinDsl = filePath.endsWith('.kts');
     const repository = kotlinDsl
       ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'

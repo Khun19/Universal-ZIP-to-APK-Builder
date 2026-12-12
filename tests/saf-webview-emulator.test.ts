@@ -9,6 +9,18 @@ import path from "node:path";
 import { safeExtractAdmZip } from "../lib/security/src/index.ts";
 import { handleBuildRequest, type BuildResponse } from "../lib/server.ts";
 
+
+function splitAndroidTestResultPaths(output: string): string[] {
+  return output.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+}
+
+test("splits Gradle instrumentation XML result paths on real newlines", () => {
+  assert.deepEqual(
+    splitAndroidTestResultPaths("/tmp/first.xml\n/tmp/second.xml\n"),
+    ["/tmp/first.xml", "/tmp/second.xml"],
+  );
+});
+
 const enabled = process.env.RUN_SAF_WEBVIEW_EMULATOR === "1";
 
 test(
@@ -114,9 +126,9 @@ test(
     assert.match(instrumentationLog, /BUILD SUCCESSFUL/);
     const resultRoot = path.join(androidProjectPath, "app/build/outputs/androidTest-results");
     const resultFiles = execFileSync("find", [resultRoot, "-type", "f", "-name", "*.xml"], { encoding: "utf8" })
-      .split(/\\r?\\n/).filter(Boolean);
+      .split(/\r?\n/).filter(Boolean);
     assert.ok(resultFiles.length > 0, "Android instrumentation XML results were not produced");
-    const resultXml = (await Promise.all(resultFiles.map(file => readFile(file, "utf8")))).join("\\n");
+    const resultXml = (await Promise.all(resultFiles.map(file => readFile(file, "utf8")))).join("\n");
     assert.ok(resultXml.includes("WebViewSecurityRuntimeTest"), resultXml);
     assert.match(resultXml, /failures="0"/);
     assert.match(resultXml, /tests="1"/);
