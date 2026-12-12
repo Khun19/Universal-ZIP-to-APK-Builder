@@ -742,6 +742,61 @@ exec "$REAL_CMAKE" "\${args[@]}"
   return true;
 }
 
+
+/**
+ * Recognize only the exact HTTPS Google-hosted Maven Central mirror origin.
+ * Uploaded Gradle files are untrusted; a hostname-looking substring in a
+ * path or attacker-controlled hostname must never suppress trusted insertion.
+ */
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const urls = content.match(/https?:\/\/[^'"\s)]+/g) ?? [];
+  return urls.some((candidate) => {
+    try {
+      const parsed = new URL(candidate);
+      return parsed.protocol === 'https:' &&
+        parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
+        parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
+        !parsed.username &&
+        !parsed.password &&
+        !parsed.port;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Insert a trusted Maven Central mirror before existing repositories in the
+ * generated Android Gradle project. This runs before Gradle evaluates
+ * settings.gradle(.kts), so settings-plugin transitive dependencies can use it.
+ */
+export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
+  const files = [
+    path.join(androidProjectPath, 'settings.gradle'),
+    path.join(androidProjectPath, 'settings.gradle.kts'),
+    path.join(androidProjectPath, 'build.gradle'),
+    path.join(androidProjectPath, 'build.gradle.kts'),
+    path.join(androidProjectPath, 'app', 'build.gradle'),
+    path.join(androidProjectPath, 'app', 'build.gradle.kts'),
+  ];
+  let updated = false;
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) continue;
+    const content = fs.readFileSync(filePath, 'utf8');
+    if (hasGoogleMavenCentralMirror(content)) continue;
+    const kotlinDsl = filePath.endsWith('.kts');
+    const repository = kotlinDsl
+      ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+      : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
+    const next = content.replace(/(\brepositories\s*\{)/g, (match) => match + '\n        ' + repository);
+    if (next !== content) {
+      fs.writeFileSync(filePath, next);
+      updated = true;
+    }
+  }
+  return updated;
+}
+
 function getGradleEnvironment(androidProjectPath: string): NodeJS.ProcessEnv {
   const requiredVersion = detectProjectJavaVersion(androidProjectPath);
 
@@ -1016,6 +1071,9 @@ export async function executeBuildJob(
       if (reactNativeAndroidProject) {
         ensureReactNativeHermesCommand(projectPath, reactNativeAndroidProject, logs);
         ensureReactNativeTermuxCmakeTooling(projectPath, reactNativeAndroidProject, logs);
+        if (ensureMavenCentralMirror(reactNativeAndroidProject)) {
+          logs.push('Inserted trusted Google-hosted Maven Central mirror before React Native Gradle plugin resolution.');
+        }
       }
       if (reactNativeAndroidProject && !fs.existsSync(path.join(reactNativeAndroidProject, 'gradlew'))) {
         const reactNativePluginRoot = path.join(projectPath, 'node_modules', '@react-native', 'gradle-plugin');
@@ -1080,6 +1138,9 @@ export async function executeBuildJob(
         return { success: false, logs, error };
       }
       const flutterAndroidProjectPath = path.join(projectPath, 'android');
+      if (ensureMavenCentralMirror(flutterAndroidProjectPath)) {
+        logs.push('Inserted trusted Google-hosted Maven Central mirror before Flutter Gradle plugin resolution.');
+      }
       const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
       const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
 
@@ -1168,6 +1229,10 @@ export async function executeBuildJob(
       const error = 'No Android app module (app/) found — cannot run a Gradle build.';
       logs.push(`Error: ${error}`);
       return { success: false, logs, error };
+    }
+
+    if (ensureMavenCentralMirror(androidProjectPath)) {
+      logs.push('Inserted trusted Google-hosted Maven Central mirror before Android Gradle plugin resolution.');
     }
 
     const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
