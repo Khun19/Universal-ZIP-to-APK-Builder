@@ -173,9 +173,9 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
           return;
         }
 
-        const buildId = \`zip-build-\${randomUUID()}\`;
+        const buildId = 'zip-build-' + randomUUID();
         workspaceDir = path.join(process.cwd(), '.workspace', buildId);
-        console.log(\`\n📦 [\${buildId}] Extracting...\`);
+        console.log('\n📦 [' + buildId + '] Extracting...');
         const filePaths = await (await import('./security/src/index.ts')).safeExtract(uploadedFile.filepath, workspaceDir);
         // Read only the root manifest through a fixed, workspace-owned path.
         // Archive entry names are untrusted input and must not be used in filesystem joins.
@@ -186,7 +186,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
           ? parsedPackageJson as Record<string, unknown>
           : {};
 
-        console.log(\`🚀 Building APK...\`);
+        console.log('🚀 Building APK...');
         const analysis = analyzeProjectFiles(filePaths, packageJson);
         if (analysis.projectType === 'Unknown') {
           throw new Error('Unable to determine project type');
@@ -228,7 +228,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
         // also removes partial files when Formidable reports an upload error.
         fs.rmSync(uploadTempDir, { recursive: true, force: true });
       }
-    });;
+    });
   } else {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Not Found');
