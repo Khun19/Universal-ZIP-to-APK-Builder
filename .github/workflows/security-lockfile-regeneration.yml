@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: security-dependency-verification-\${{ github.event.pull_request.number }}
+  group: security-dependency-verification-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
 jobs:
@@ -27,13 +27,13 @@ jobs:
     timeout-minutes: 25
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     env:
-      EXPECTED_SHA: \${{ github.event.pull_request.head.sha }}
-      HEAD_REPOSITORY: \${{ github.event.pull_request.head.repo.full_name }}
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
     steps:
       - name: Checkout exact source head
         uses: actions/checkout@v7
         with:
-          ref: \${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - name: Verify exact source identity
