@@ -1071,9 +1071,8 @@ export async function executeBuildJob(
       if (reactNativeAndroidProject) {
         ensureReactNativeHermesCommand(projectPath, reactNativeAndroidProject, logs);
         ensureReactNativeTermuxCmakeTooling(projectPath, reactNativeAndroidProject, logs);
-        if (ensureMavenCentralMirror(reactNativeAndroidProject)) {
-          logs.push('Inserted trusted Google-hosted Maven Central mirror before React Native Gradle plugin resolution.');
-        }
+        const reactNativeMirrorUpdated = ensureMavenCentralMirror(reactNativeAndroidProject);
+        logs.push(`React Native Gradle mirror setup: ${reactNativeMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
       }
       if (reactNativeAndroidProject && !fs.existsSync(path.join(reactNativeAndroidProject, 'gradlew'))) {
         const reactNativePluginRoot = path.join(projectPath, 'node_modules', '@react-native', 'gradle-plugin');
@@ -1138,9 +1137,8 @@ export async function executeBuildJob(
         return { success: false, logs, error };
       }
       const flutterAndroidProjectPath = path.join(projectPath, 'android');
-      if (ensureMavenCentralMirror(flutterAndroidProjectPath)) {
-        logs.push('Inserted trusted Google-hosted Maven Central mirror before Flutter Gradle plugin resolution.');
-      }
+      const flutterMirrorUpdated = ensureMavenCentralMirror(flutterAndroidProjectPath);
+      logs.push(`Flutter Gradle mirror setup: ${flutterMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
       const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
       const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
 
@@ -1231,9 +1229,8 @@ export async function executeBuildJob(
       return { success: false, logs, error };
     }
 
-    if (ensureMavenCentralMirror(androidProjectPath)) {
-      logs.push('Inserted trusted Google-hosted Maven Central mirror before Android Gradle plugin resolution.');
-    }
+    const androidMirrorUpdated = ensureMavenCentralMirror(androidProjectPath);
+    logs.push(`Android Gradle mirror setup: ${androidMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
 
     const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
     const localPropertiesPath = path.join(
