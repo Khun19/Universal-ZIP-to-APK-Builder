@@ -75,12 +75,12 @@ test('adds a mirror independently to every Gradle repository scope', () => {
         'pluginManagement { repositories { maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }; gradlePluginPortal() } }',
         'dependencyResolutionManagement { repositories { mavenCentral() } }',
         '',
-      ].join('\\n'),
+      ].join('\n'),
     );
     assert.strictEqual(ensureMavenCentralMirror(root), true);
     const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
     assert.strictEqual(
-      (settings.match(/maven-central\\.storage-download\\.googleapis\\.com\\/maven2\\//g) ?? []).length,
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
       2,
     );
     assert.strictEqual(ensureMavenCentralMirror(root), false);
