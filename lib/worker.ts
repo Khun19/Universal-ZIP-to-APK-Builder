@@ -783,12 +783,19 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
   for (const filePath of files) {
     if (!fs.existsSync(filePath)) continue;
     const content = fs.readFileSync(filePath, 'utf8');
-    if (hasGoogleMavenCentralMirror(content)) continue;
     const kotlinDsl = filePath.endsWith('.kts');
     const repository = kotlinDsl
       ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
       : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
-    const next = content.replace(/(\brepositories\s*\{)/g, (match) => match + '\n        ' + repository);
+    // A settings file can contain multiple independent repository scopes
+    // (notably pluginManagement and dependencyResolutionManagement). Do not
+    // let a mirror in one scope suppress insertion into the others.
+    const next = content.replace(/\\brepositories\\s*\\{/g, (match, offset: number) => {
+      const firstLine = content.slice(offset + match.length).match(/^\\s*([^\\r\\n]*)/)?.[1] ?? '';
+      return hasGoogleMavenCentralMirror(firstLine)
+        ? match
+        : match + '\\n        ' + repository;
+    });
     if (next !== content) {
       fs.writeFileSync(filePath, next);
       updated = true;
