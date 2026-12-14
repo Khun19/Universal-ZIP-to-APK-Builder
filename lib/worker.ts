@@ -790,11 +790,11 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
     // A settings file can contain multiple independent repository scopes
     // (notably pluginManagement and dependencyResolutionManagement). Do not
     // let a mirror in one scope suppress insertion into the others.
-    const next = content.replace(/\\brepositories\\s*\\{/g, (match, offset: number) => {
-      const firstLine = content.slice(offset + match.length).match(/^\\s*([^\\r\\n]*)/)?.[1] ?? '';
+    const next = content.replace(/\brepositories\s*\{/g, (match, offset: number) => {
+      const firstLine = content.slice(offset + match.length).match(/^\s*([^\r\n]*)/)?.[1] ?? '';
       return hasGoogleMavenCentralMirror(firstLine)
         ? match
-        : match + '\\n        ' + repository;
+        : match + '\n        ' + repository;
     });
     if (next !== content) {
       fs.writeFileSync(filePath, next);
