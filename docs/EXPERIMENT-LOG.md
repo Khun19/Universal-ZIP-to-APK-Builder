@@ -50,6 +50,10 @@ Never convert missing evidence into a PASS. Keep build, artifact, install, launc
 - **Superseding next action:** The same-PR documentation corrections and exact-head CI re-check have been completed, and PR #142 is Ready for Review. Await the user's explicit PASS/FAIL decision. If FAIL, correct this same PR and rerun all five required checks on the new exact PR head. Do not merge or advance to another repository until explicit user PASS.
 - **Gate clarification:** The five green checks are automated CI evidence only. They do not establish local build, APK, Termux, installation, or real-device acceptance, and do not grant M6 PASS.
 
+## Future entries
+
+Append new experiments below. Do not delete or rewrite prior outcomes; add a dated correction/addendum when new evidence changes an earlier conclusion.
+
 ### EID-000 post-merge correction — 2026-12-18
 
 - **Correction purpose:** Supersede the pre-merge status and next-action wording above now that PR #142 has been merged. This is an append-only correction; the original experiment record and its historical wording are intentionally preserved.
