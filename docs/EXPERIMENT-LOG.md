@@ -50,6 +50,13 @@ Never convert missing evidence into a PASS. Keep build, artifact, install, launc
 - **Superseding next action:** The same-PR documentation corrections and exact-head CI re-check have been completed, and PR #142 is Ready for Review. Await the user's explicit PASS/FAIL decision. If FAIL, correct this same PR and rerun all five required checks on the new exact PR head. Do not merge or advance to another repository until explicit user PASS.
 - **Gate clarification:** The five green checks are automated CI evidence only. They do not establish local build, APK, Termux, installation, or real-device acceptance, and do not grant M6 PASS.
 
-## Future entries
+### EID-000 post-merge correction — 2026-12-18
 
-Append new experiments below. Do not delete or rewrite prior outcomes; add a dated correction/addendum when new evidence changes an earlier conclusion.
+- **Correction purpose:** Supersede the pre-merge status and next-action wording above now that PR #142 has been merged. This is an append-only correction; the original experiment record and its historical wording are intentionally preserved.
+- **PR outcome:** [PR #142](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/pull/142) is **MERGED**. The merge commit is `f25ea3b23afd8419e0432dd9d4431d11fb2f8c0a`, which is the verified `main` head at the time of this correction.
+- **Exact PR-head CI evidence:** PR #142 head `6955b30b66ca575bc1007bb4fb9348b90b8e29a4` passed all five required checks: CodeQL Advanced, Analyze (actions), Analyze (javascript-typescript), M5 Flutter Build Test, and M6 Build Test.
+- **Termux evidence:** In a clean detached worktree at the exact PR head, the focused tracked Vite PWA fixture test passed (1/1, approximately 32.7 seconds), and the full test suite passed (114 passed, 0 failed, 8 skipped; 122 total; approximately 69.1 seconds; exit code 0). The worktree was clean.
+- **Timeout qualification:** An earlier full-suite attempt timed out at the Vite PWA fixture. The isolated retest and subsequent full-suite retest passed. The root cause of the initial timeout was not established; no causal explanation is asserted here.
+- **Validation boundary:** PR #142 was documentation-only. No APK build, APK installation, or physical-device test was required or performed for that PR. These CI and Termux results do not establish M6 runtime/device acceptance and must not be interpreted as M6 PASS.
+- **Result:** EID-000 governance documentation PR **MERGED**; its exact-head CI and recorded Termux suite gates passed. This is not a product milestone acceptance.
+- **Next action:** Refresh and reconcile the live production-readiness crosswalk in [issue #129](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/issues/129) against the current `main` commit before selecting any implementation milestone. Recheck the listed candidate PRs, their current base/head relationships, exact-head CI, and acceptance evidence. Do not infer current readiness from the older crosswalk or historical roadmap snapshot.
