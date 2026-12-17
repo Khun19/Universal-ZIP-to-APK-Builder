@@ -46,7 +46,8 @@ Use `docs/EXPERIMENT-LOG.md` for experiment history and `docs/TEST-MATRIX.md` fo
 ## Current EID gate
 
 - Migration PR review: PENDING.
-- Exact-head CI: NOT RUN / PENDING.
+- Exact-head CI: **5/5 check runs SUCCESS** on candidate `1b972b3b58ccd5f2041e5547187fbe7de350cb91` (CodeQL; m6-build-test; Analyze (actions); Analyze (javascript-typescript); m5-flutter-build). These are GitHub check results on the exact PR head; they do not establish this documentation change's APK or device acceptance.
+- Combined commit-status endpoint: `pending`, `total_count: 0`, no status contexts. This is a separate endpoint and is not counted as a failed or pending check run.
 - Local test suite: NOT RUN (documentation-only change).
 - APK build: NOT APPLICABLE.
 - Real-device test: NOT APPLICABLE.
