@@ -1,0 +1,10 @@
+packages:
+  - .
+
+# Keep the standalone demo's dependency graph aligned with the root OSV policy.
+overrides:
+  fast-xml-parser: 5.12.1
+  glob: 14.0.6
+  image-size: 2.0.3
+  minimatch: 11.0.10
+  # Patched for OSV advisory GHSA-3924-r96c-gp9w (fixed in 11.0.10).
