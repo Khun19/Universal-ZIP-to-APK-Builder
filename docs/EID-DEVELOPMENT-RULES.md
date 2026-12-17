@@ -44,13 +44,13 @@ A green CI check does not substitute for user approval. User approval does not s
 
 See [`docs/VALIDATION-WORKFLOW.md`](VALIDATION-WORKFLOW.md) for evidence tiers and validation requirements.
 
-## 5. Experiment journal
+## 4. Experiment journal
 
 Record each experiment in `docs/EXPERIMENT-LOG.md` with the baseline SHA, candidate SHA, hypothesis, scope, fixture identity, toolchain, exact test/workflow references, expected and observed results, failures/root causes, decisions, lessons, and next action.
 
 Keep the log append-only. Correct prior entries with dated addenda; do not erase inconvenient failures or rewrite historical results.
 
-## 6. Development status vs evidence
+## 5. Development status vs evidence
 
 - `docs/DEVELOPMENT-STATUS.md` is the concise status index.
 - `docs/EXPERIMENT-LOG.md` is the chronological experiment record.
@@ -61,7 +61,7 @@ A status page must link or point to evidence and must not claim PASS without it.
 
 See [`AGENTS.md`](../AGENTS.md) for architecture constraints and the Goal Alignment & Deviation Audit.
 
-## 8. Retest and review loop
+## 6. Retest and review loop
 
 For a failure:
 
@@ -76,7 +76,7 @@ For a failure:
 
 Do not label a fix complete merely because the patch compiles.
 
-## 9. Completion report
+## 7. Completion report
 
 Every gated PR/milestone report must include:
 
@@ -93,6 +93,6 @@ Every gated PR/milestone report must include:
 - Goal-alignment result.
 - User gate decision and next action.
 
-## 10. No autonomous progression
+## 8. No autonomous progression
 
 Do not merge, close unrelated PRs, change repository settings, alter the milestone roadmap, or start the next milestone/repository as an implied consequence of this EID documentation. Each action requires its own explicit scope and the applicable user gate.
