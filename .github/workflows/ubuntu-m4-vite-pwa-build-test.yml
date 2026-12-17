@@ -78,6 +78,10 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --config.node-linker=hoisted
 
+      - name: Configure Google-hosted Maven Central mirror for Gradle
+        shell: bash
+        run: bash scripts/configure-gradle-maven-mirror.sh
+
       - name: Run real M4 Android integration tests
         env:
           RUN_ANDROID_INTEGRATION: '1'
