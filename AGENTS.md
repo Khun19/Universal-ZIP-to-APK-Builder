@@ -133,6 +133,8 @@ Avoid destructive commands unless the impact is explicit and confirmation is obt
 
 Record important architectural decisions, compatibility workarounds, known failures, and test requirements in repository documentation. Explain why a decision exists, not only what changed.
 
+Experiment records and gate decisions must follow `docs/EID-DEVELOPMENT-RULES.md`.
+
 ## Goal Alignment & Deviation Audit
 
 This audit is a mandatory development gate and is separate from technical build validation.

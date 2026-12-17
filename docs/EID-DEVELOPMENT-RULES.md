@@ -42,22 +42,7 @@ Prefer the smallest reversible change that tests the hypothesis. Do not add spec
 
 A green CI check does not substitute for user approval. User approval does not substitute for required technical evidence.
 
-## 4. Evidence hierarchy and truth labels
-
-Keep these claims distinct:
-
-- `SOURCE REVIEWED` — files and exact source commit inspected.
-- `STATIC CHECK PASS` — typecheck/lint or static analysis passed.
-- `UNIT TEST PASS` — named tests passed on the exact candidate.
-- `CI PASS` — required workflow checks passed on the exact candidate SHA.
-- `BUILD PASS` — the intended real build completed for the exact fixture.
-- `ARTIFACT VALID PASS` — persisted artifact structure/identity/integrity validated.
-- `INSTALL PASS` — exact artifact installed on the target device.
-- `RUNTIME PASS` — launch, UI, permissions, and required interactions verified.
-- `USER PASS` — user explicitly accepted the current gate.
-- `BLOCKED`, `FAIL`, and `NOT RUN` must remain visible when applicable.
-
-No lower evidence tier implies a higher tier. In particular, source review, CI, and APK creation do not prove real-device runtime behavior.
+See [`docs/VALIDATION-WORKFLOW.md`](VALIDATION-WORKFLOW.md) for evidence tiers and validation requirements.
 
 ## 5. Experiment journal
 
@@ -74,20 +59,7 @@ Keep the log append-only. Correct prior entries with dated addenda; do not erase
 
 A status page must link or point to evidence and must not claim PASS without it.
 
-## 7. Architecture preservation and goal alignment
-
-For this repository:
-
-- Preserve the canonical three-layer product architecture.
-- Keep GitHub Actions on Ubuntu as the primary build executor.
-- Keep Termux/local builds optional and secondary, for explicitly justified diagnosis/recovery.
-- Keep real-device acceptance separate from CI.
-- Preserve Official Flow Adapter semantics; do not substitute fake APKs, mock compilers, or silent WebView fallbacks.
-- Detection alone does not establish support.
-- Do not promote API-server, database, queue, worker, Docker/container, or Replit legacy infrastructure into canonical product layers without an approved ADR.
-- Do not expand to a new framework or milestone while an earlier required gate remains blocked.
-
-Run the Goal Alignment & Deviation Audit before and after meaningful implementation changes.
+See [`AGENTS.md`](../AGENTS.md) for architecture constraints and the Goal Alignment & Deviation Audit.
 
 ## 8. Retest and review loop
 

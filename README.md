@@ -333,6 +333,10 @@ Keep one source of truth per concern:
 - `docs/APK-IDENTITY-GATE.md` — pre-download APK identity and real-device eligibility gate
 - `docs/tested-apk-registry.json` — exact hashes and provenance for previously device-tested APKs
 - `docs/ADR/` — architectural decisions
+- `docs/EID-DEVELOPMENT-RULES.md` — defines the repository's experiment contract, review gates, and EID working rules.
+- `docs/EXPERIMENT-LOG.md` — records experiment history, outcomes, failures, decisions, and lessons.
+- `docs/EID-BASELINE.md` — records the immutable source baseline and the repository constraints observed for this EID migration.
+- `docs/DEVELOPMENT-STATUS.md` — provides a concise status index and points to the authoritative roadmap and evidence.
 
 Do not recreate competing roadmap or architecture documents.
 
