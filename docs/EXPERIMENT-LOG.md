@@ -38,7 +38,7 @@ Never convert missing evidence into a PASS. Keep build, artifact, install, launc
 - Expected result: EID docs are additive, consistent with the existing three-layer architecture and GitHub Actions-first policy, and do not redefine milestone acceptance.
 - Observed result: the EID documentation is recorded; exact-head CI evidence is tracked on PR #142, and PR review/user approval remain pending.
 - Result: `DOCUMENTATION CHANGE RECORDED`; this entry does not claim M6 PASS. Local/device validation was `NOT RUN`.
-- Root cause: not applicable; no failure observed.
+- Root cause: No failure was observed in the documentation change. The baseline M6 CI failure is recorded separately and remains outside this PR's scope.
 - Decision: submit as a separate documentation PR; do not merge or advance to another repository until the user reviews and returns PASS/FAIL.
 - Lesson: documentation governance is not product/build acceptance evidence.
 - Next action: see the dated EID-000 correction addendum below; it supersedes this original action.
