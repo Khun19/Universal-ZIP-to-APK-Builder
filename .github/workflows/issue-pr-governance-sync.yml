@@ -1,0 +1,256 @@
+name: Issue-PR Governance Sync
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft, closed]
+  workflow_run:
+    workflows:
+      - Ubuntu M6 Build Test
+      - M5 Flutter Build Test
+      - Android Emulator Device Test
+      - Builder Quality Gates
+      - CodeQL Advanced
+      - Ubuntu M4 Vite PWA APK Build Test
+      - M6 Isolated Community Chat Demo ZIP to APK
+    types: [completed]
+
+permissions:
+  actions: read
+  checks: read
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: issue-pr-governance-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  governance:
+    name: Issue-PR sync and merge readiness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Synchronize linked issues and evaluate merge readiness
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const WAIT_FOR_CHECKS_ACTIONS = new Set(["opened", "reopened", "synchronize", "ready_for_review"]);
+            function classifyGovernanceEvent(eventName, payload) {
+              if (eventName === "pull_request") {
+                const pr = payload && payload.pull_request ? payload.pull_request : {};
+                const action = typeof payload?.action === "string" ? payload.action : "";
+                const merged = pr.merged === true;
+                return {
+                  kind: "pull_request",
+                  action,
+                  pullRequestNumber: Number.isInteger(pr.number) ? pr.number : null,
+                  headSha: typeof pr.head?.sha === "string" ? pr.head.sha : null,
+                  shouldWait: WAIT_FOR_CHECKS_ACTIONS.has(action),
+                  closedWithoutMerge: action === "closed" && !merged,
+                  merged,
+                  neverCloseIssues: true,
+                  enforceBlockedOnReadyReview: action === "ready_for_review"
+                };
+              }
+              if (eventName === "workflow_run") {
+                const run = payload && payload.workflow_run ? payload.workflow_run : {};
+                const pullRequestNumbers = Array.isArray(run.pull_requests)
+                  ? [...new Set(run.pull_requests.map(pr => pr && pr.number).filter(Number.isInteger))]
+                  : [];
+                return {
+                  kind: "workflow_run",
+                  action: typeof run.conclusion === "string" ? run.conclusion : "unknown",
+                  headSha: typeof run.head_sha === "string" ? run.head_sha : null,
+                  pullRequestNumbers,
+                  shouldWait: false,
+                  closedWithoutMerge: false,
+                  merged: false,
+                  neverCloseIssues: true,
+                  enforceBlockedOnReadyReview: false
+                };
+              }
+              return {
+                kind: "ignored", action: "", headSha: null, pullRequestNumbers: [],
+                shouldWait: false, closedWithoutMerge: false, merged: false,
+                neverCloseIssues: true, enforceBlockedOnReadyReview: false
+              };
+            }
+            function selectExactHeadPullRequests(pullRequests, expectedHeadSha) {
+              if (!Array.isArray(pullRequests) || typeof expectedHeadSha !== "string" || !expectedHeadSha) return [];
+              return pullRequests.filter(pr => pr && pr.head && pr.head.sha === expectedHeadSha);
+            }
+            const eventPolicy = classifyGovernanceEvent(context.eventName, context.payload);
+            const { owner, repo } = context.repo;
+            const marker = "<!-- issue-pr-governance: " + owner + "/" + repo + " -->";
+            const blockedLabels = new Set([
+              "blocked", "do-not-merge", "security-blocker",
+              "priority: critical", "priority: high", "p0", "p1"
+            ]);
+
+            let prs = [];
+            if (context.eventName === "pull_request") {
+              prs = [context.payload.pull_request];
+            } else {
+              const run = context.payload.workflow_run;
+              const linkedNumbers = eventPolicy.pullRequestNumbers;
+              if (linkedNumbers.length) {
+                for (const number of linkedNumbers) {
+                  const response = await github.rest.pulls.get({ owner, repo, pull_number: number });
+                  if (response.data.head.sha === eventPolicy.headSha) prs.push(response.data);
+                }
+              } else {
+                const response = await github.paginate(github.rest.pulls.list, {
+                  owner, repo, state: "all", per_page: 100
+                });
+                prs = selectExactHeadPullRequests(response, eventPolicy.headSha);
+              }
+            }
+
+            if (!prs.length) {
+              core.info("No PR matched this event SHA; nothing to synchronize.");
+              return;
+            }
+
+            let anyBlocked = false;
+            let anyPending = false;
+            let anyReadyReviewBlocked = false;
+            for (const pr of prs) {
+              const body = pr.body || "";
+              const matches = [...body.matchAll(/(?:Closes?|Fixes?|Resolves?|Related|Refs?|Addresses|Partially addresses)\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/gi)];
+              const issueNumbers = [...new Set(matches.map(match => Number(match[1])).filter(n => Number.isInteger(n) && n > 0 && n !== pr.number))];
+
+              // These are GitHub check-run/job names, not workflow display names.
+              // The exact names are taken from the check-runs API for this repository.
+              const requiredChecks = [
+                "CodeQL",
+                "Analyze (javascript-typescript)",
+                "Analyze (actions)",
+                "Typecheck, unit tests, and workspace build",
+                "Build and validate real M4 APK",
+                "m5-flutter-build",
+                "m6-build-test"
+              ];
+              const shouldWait = eventPolicy.shouldWait;
+              let latestByName = new Map();
+              let missing = [];
+              let pending = [];
+              core.info("Starting exact-head required-check polling for PR #" + pr.number +
+                " at " + pr.head.sha + "; maximum wait " + (shouldWait ? "10 minutes" : "single read"));
+              for (let attempt = 0; attempt < (shouldWait ? 30 : 1); attempt++) {
+                const checkResponse = await github.rest.checks.listForRef({
+                  owner, repo, ref: pr.head.sha, per_page: 100
+                });
+                latestByName = new Map();
+                for (const check of checkResponse.data.check_runs) {
+                  if (
+                    check.name === "Issue-PR sync and merge readiness" ||
+                    check.name === "Automatic Copilot Pull Request Review" ||
+                    check.name === "AI: AI Code Review"
+                  ) continue;
+                  const prior = latestByName.get(check.name);
+                  const timestamp = check.completed_at || check.started_at || check.created_at || "";
+                  const priorTimestamp = prior ? (prior.completed_at || prior.started_at || prior.created_at || "") : "";
+                  if (!prior || timestamp >= priorTimestamp) latestByName.set(check.name, check);
+                }
+                const observed = [...latestByName.values()];
+                missing = requiredChecks.filter(name => !latestByName.has(name));
+                pending = observed.filter(check => check.status !== "completed");
+                if (missing.length === 0 && pending.length === 0) break;
+                if (attempt < 29) {
+                  core.info("Waiting for exact-head CI completion; missing=" + missing.join(", ") +
+                    "; pending=" + pending.map(check => check.name).join(", "));
+                  await new Promise(resolve => setTimeout(resolve, 20000));
+                }
+              }
+              const checks = [...latestByName.values()];
+              if (pending.length || missing.length) anyPending = true;
+              const failed = checks.filter(check =>
+                check.status === "completed" &&
+                !["success", "skipped", "neutral"].includes(check.conclusion)
+              );
+
+              const issueStates = [];
+              for (const number of issueNumbers) {
+                try {
+                  const issueResponse = await github.rest.issues.get({ owner, repo, issue_number: number });
+                  const issue = issueResponse.data;
+                  const labels = issue.labels.map(label => typeof label === "string" ? label : label.name);
+                  const blockers = labels.filter(label => blockedLabels.has(label.toLowerCase()));
+                  issueStates.push({ number, state: issue.state, title: issue.title, milestone: issue.milestone?.title || null, blockers });
+                } catch (error) {
+                  issueStates.push({ number, state: "unavailable", title: "Issue lookup failed", blockers: ["issue-unavailable"] });
+                }
+              }
+
+              const reasons = [];
+              if (pr.state !== "open") reasons.push("PR is not open");
+              if (pr.draft) reasons.push("PR is Draft");
+              if (!issueNumbers.length) reasons.push("No explicit Related/Fixes/Closes issue reference found in PR body");
+              if (!checks.length) reasons.push("No check-runs found for the exact PR head SHA");
+              if (pending.length) reasons.push(pending.length + " check(s) are still pending");
+              if (missing.length) reasons.push("Required exact-head check(s) not observed: " + missing.join(", "));
+              if (failed.length) reasons.push(failed.length + " check(s) failed or were cancelled");
+              for (const issue of issueStates) {
+                if (issue.blockers.length) reasons.push("Issue #" + issue.number + " has blocker label(s): " + issue.blockers.join(", "));
+                const prMilestone = pr.milestone?.title || null;
+                if (issue.milestone !== prMilestone) reasons.push("Milestone mismatch for Issue #" + issue.number + ": issue=" + (issue.milestone || "none") + ", PR=" + (prMilestone || "none"));
+              }
+
+              const readiness = reasons.length ? "BLOCKED" : "READY";
+              if (readiness === "BLOCKED" && pr.state === "open" && !pr.draft) anyBlocked = true;
+              if (
+                context.eventName === "pull_request" &&
+                context.payload.action === "ready_for_review" &&
+                readiness === "BLOCKED"
+              ) anyReadyReviewBlocked = true;
+
+              const summary = [
+                marker,
+                "### Issue-PR synchronization: " + readiness,
+                "- PR: #" + pr.number + " (" + pr.title + ")",
+                "- State: " + pr.state + "; draft: " + pr.draft,
+                "- Base: " + pr.base.ref,
+                "- PR milestone: " + (pr.milestone?.title || "none"),
+                "- Exact head SHA: " + pr.head.sha,
+                "- CI: " + (checks.length - pending.length - failed.length) + "/" + checks.length + " successful/allowed; pending " + pending.length + "; missing required " + missing.length + "; failed " + failed.length,
+                "- Linked issues: " + (issueStates.length ? issueStates.map(i => "#" + i.number + " (" + i.state + "; milestone: " + (i.milestone || "none") + ")").join(", ") : "none"),
+                reasons.length ? "- Blockers: " + reasons.join("; ") : "- Blockers: none detected by this automation",
+                "- This automation never closes an issue. GitHub closing keywords retain their native merge-only behavior.",
+                "- Event: " + context.eventName + "; run: " + context.runId
+              ].join("\n");
+
+              for (const issue of issueStates) {
+                if (issue.state === "unavailable") continue;
+                const comments = await github.paginate(github.rest.issues.listComments, {
+                  owner, repo, issue_number: issue.number, per_page: 100
+                });
+                const existing = comments.find(comment =>
+                  comment.user && comment.user.type === "Bot" && comment.body &&
+                  comment.body.includes(marker) && comment.body.includes("- PR: #" + pr.number + " (")
+                );
+                if (existing) {
+                  await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: summary });
+                } else {
+                  await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: summary });
+                }
+              }
+
+              core.info(summary);
+              if (eventPolicy.closedWithoutMerge) {
+                core.info("PR closed without merge; linked issues remain open.");
+              }
+            }
+
+            // workflow_run triggers from a PR-added workflow cannot run until that
+            // workflow exists on the default branch. For the initial PR, poll the
+            // exact-head required checks directly; workflow_run remains the follow-up
+            // mechanism once this workflow is merged into main.
+            if (anyReadyReviewBlocked) {
+              core.setFailed("Merge readiness is BLOCKED when the PR is marked Ready for Review. Resolve linked issue blockers and exact-head CI failures first.");
+            } else if (context.eventName === "pull_request") {
+              core.info("Lifecycle sync recorded. Readiness enforcement is deferred until exact-head CI completion, except that ready_for_review rechecks completed exact-head results.");
+            } else if (anyBlocked && !anyPending) {
+              core.setFailed("Merge readiness is BLOCKED after all exact-head checks completed. Resolve linked issue blockers and CI failures before merge.");
+            } else if (anyBlocked) {
+              core.info("Readiness remains BLOCKED while other exact-head checks are pending; a later workflow_run event will reconcile again.");
+            }
