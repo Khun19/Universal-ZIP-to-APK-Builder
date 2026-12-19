@@ -13,7 +13,7 @@ The **Universal Builder — Development Control Center** is the operational GitH
 
 ## Project board fields
 
-The bootstrap workflow creates or reuses the private user-owned Project V2 named **Universal Builder — Development Control Center**, links this repository, and ensures these fields exist:
+The bootstrap workflow first reuses the exact-name private user-owned Project V2, or a unique existing Project V2 already linked to this repository. It creates a new board only when neither exists; it stops rather than guessing if multiple repository-linked boards exist. The selected board is linked to this repository and renamed **Universal Builder — Development Control Center**, then the workflow ensures these fields exist:
 
 | Field | Type | Purpose |
 |---|---|---|
