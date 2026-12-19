@@ -74,6 +74,18 @@ jobs:
             if (!ownerData.user) throw new Error("User-owned Project V2 is unavailable for " + owner + ".");
             let project = ownerData.user.projectsV2.nodes.find(p => p.title === PROJECT_TITLE);
             if (!project) {
+              const linkedProjects = ownerData.user.projectsV2.nodes.filter(p =>
+                p.repositories.nodes.some(r => r.id === repository.repository.id)
+              );
+              if (linkedProjects.length > 1) {
+                throw new Error("More than one existing Project V2 is linked to this repository. Refusing to choose or create a duplicate; select the intended board and set its title to " + PROJECT_TITLE + ".");
+              }
+              if (linkedProjects.length === 1) {
+                project = linkedProjects[0];
+                core.info("Reusing the unique existing Project V2 linked to this repository.");
+              }
+            }
+            if (!project) {
               const created = await github.graphql(
                 "mutation($ownerId:ID!,$repositoryId:ID!,$title:String!){ createProjectV2(input:{ownerId:$ownerId,repositoryId:$repositoryId,title:$title}) { projectV2 { id number title url public } } }",
                 { ownerId: ownerData.user.id, repositoryId: repository.repository.id, title: PROJECT_TITLE }
