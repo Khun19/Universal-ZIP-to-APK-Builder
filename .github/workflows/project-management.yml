@@ -207,7 +207,7 @@ jobs:
             async function syncPullRequest(pr, action) {
               if (!pr || !pr.node_id) return;
               let status = "In Progress";
-              if (action === "ready_for_review") status = "In Review";
+              if (action === "ready_for_review") status = "In Progress";
               if (action === "converted_to_draft") status = "Todo";
               if (action === "closed") status = pr.merged ? "Done" : "Todo";
               await addOrUpdate(pr.node_id, status, pr.labels, null, "Pull Request");
