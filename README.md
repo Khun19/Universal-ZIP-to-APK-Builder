@@ -58,6 +58,8 @@ The canonical development contract is defined by these repository documents:
 - **Architectural decisions:** `docs/ADR/`
 - **Canonical release / deployment / package policy:** [docs/RELEASE-AND-DELIVERY-POLICY.md](docs/RELEASE-AND-DELIVERY-POLICY.md)
 - **Source release candidate workflow:** [.github/workflows/source-release-candidate.yml](.github/workflows/source-release-candidate.yml)
+- **GitHub Project Management:** [docs/PROJECT-MANAGEMENT.md](docs/PROJECT-MANAGEMENT.md)
+- **Reusable development templates:** `templates/development/`
 
 ### Goal Alignment & Deviation Audit
 

@@ -1,0 +1,268 @@
+name: Project Management Control Center
+
+on:
+  issues:
+    types: [opened, reopened, assigned, labeled, milestoned, closed]
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, closed]
+  workflow_run:
+    workflows:
+      - Builder Quality Gates
+      - CodeQL Advanced
+      - Ubuntu M4 Vite PWA APK Build Test
+      - M5 Flutter Build Test
+      - Ubuntu M6 Build Test
+      - Android Emulator Device Test
+      - M6 Isolated Community Chat Demo ZIP to APK
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Project board operation
+        required: true
+        type: choice
+        options:
+          - bootstrap
+          - sync-open-work
+        default: bootstrap
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: project-management-${{ github.repository }}-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  project-management:
+    name: Ensure Project V2 and synchronize work items
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Bootstrap or synchronize the GitHub Project
+        uses: actions/github-script@v8
+        env:
+          PROJECT_TOKEN_PRESENT: ${{ secrets.GH_PROJECTS_TOKEN != '' }}
+        with:
+          github-token: ${{ secrets.GH_PROJECTS_TOKEN || github.token }}
+          script: |
+            const PROJECT_TITLE = "Universal Builder — Development Control Center";
+            const PROJECT_DESCRIPTION = "Single operational board for Universal ZIP-to-APK Builder tasks, milestones, PRs, CI gates, and evidence. Issue #129 remains the detailed production-readiness SSOT.";
+            const tokenPresent = process.env.PROJECT_TOKEN_PRESENT === "true";
+            const isDispatch = context.eventName === "workflow_dispatch";
+            if (!tokenPresent) {
+              const message = "GH_PROJECTS_TOKEN is not configured. Project V2 synchronization was safely skipped. Add a fine-grained PAT with Projects read/write access and repository Issues/Pull requests read access, then run this workflow with bootstrap.";
+              if (isDispatch) core.setFailed(message);
+              else core.warning(message);
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const repository = await github.graphql(
+              "query($owner:String!, $name:String!){ repository(owner:$owner,name:$name){ id nameWithOwner } }",
+              { owner, name: repo }
+            );
+            if (!repository.repository) throw new Error("Repository lookup failed.");
+
+            const ownerData = await github.graphql(
+              "query($login:String!){ user(login:$login){ id projectsV2(first:100){ nodes { id number title url public repositories(first:100){ nodes { id nameWithOwner } } fields(first:100){ nodes { __typename ... on ProjectV2FieldCommon { id name } ... on ProjectV2SingleSelectField { id name options { id name } } } } } } } }",
+              { login: owner }
+            );
+            if (!ownerData.user) throw new Error("User-owned Project V2 is unavailable for " + owner + ".");
+            let project = ownerData.user.projectsV2.nodes.find(p => p.title === PROJECT_TITLE);
+            if (!project) {
+              const linkedProjects = ownerData.user.projectsV2.nodes.filter(p =>
+                p.repositories.nodes.some(r => r.id === repository.repository.id)
+              );
+              if (linkedProjects.length > 1) {
+                throw new Error("More than one existing Project V2 is linked to this repository. Refusing to choose or create a duplicate; select the intended board and set its title to " + PROJECT_TITLE + ".");
+              }
+              if (linkedProjects.length === 1) {
+                project = linkedProjects[0];
+                core.info("Reusing the unique existing Project V2 linked to this repository.");
+              }
+            }
+            if (!project) {
+              const created = await github.graphql(
+                "mutation($ownerId:ID!,$repositoryId:ID!,$title:String!){ createProjectV2(input:{ownerId:$ownerId,repositoryId:$repositoryId,title:$title}) { projectV2 { id number title url public } } }",
+                { ownerId: ownerData.user.id, repositoryId: repository.repository.id, title: PROJECT_TITLE }
+              );
+              project = created.createProjectV2.projectV2;
+              core.info("Created Project V2 #" + project.number);
+            } else {
+              const linked = project.repositories.nodes.some(r => r.id === repository.repository.id);
+              if (!linked) {
+                await github.graphql(
+                  "mutation($projectId:ID!,$repositoryId:ID!){ linkProjectV2ToRepository(input:{projectId:$projectId,repositoryId:$repositoryId}) { repository { id nameWithOwner } } }",
+                  { projectId: project.id, repositoryId: repository.repository.id }
+                );
+              }
+            }
+
+            await github.graphql(
+              "mutation($projectId:ID!,$title:String!,$description:String!){ updateProjectV2(input:{projectId:$projectId,title:$title,shortDescription:$description,public:false}) { projectV2 { id title public url } } }",
+              { projectId: project.id, title: PROJECT_TITLE, description: PROJECT_DESCRIPTION }
+            );
+
+            const fieldsQuery = "query($projectId:ID!){ node(id:$projectId){ ... on ProjectV2 { fields(first:100){ nodes { __typename ... on ProjectV2FieldCommon { id name } ... on ProjectV2SingleSelectField { id name options { id name } } } } } } }";
+            async function readFields() {
+              const result = await github.graphql(fieldsQuery, { projectId: project.id });
+              return result.node.fields.nodes;
+            }
+            let fields = await readFields();
+            async function ensureSelect(name, options) {
+              if (fields.some(f => f.name === name)) return;
+              await github.graphql(
+                "mutation($input:CreateProjectV2FieldInput!){ createProjectV2Field(input:$input){ projectV2Field { ... on ProjectV2FieldCommon { id name } } } }",
+                { input: { projectId: project.id, name, dataType: "SINGLE_SELECT", singleSelectOptions: options.map(o => ({ name:o[0], color:o[1], description:o[2] })) } }
+              );
+              fields = await readFields();
+            }
+            async function ensureBasic(name, dataType) {
+              if (fields.some(f => f.name === name)) return;
+              await github.graphql(
+                "mutation($input:CreateProjectV2FieldInput!){ createProjectV2Field(input:$input){ projectV2Field { ... on ProjectV2FieldCommon { id name } } } }",
+                { input: { projectId: project.id, name, dataType } }
+              );
+              fields = await readFields();
+            }
+            await ensureSelect("Priority", [
+              ["Critical","RED","P0 / release-blocking"],
+              ["High","ORANGE","High priority"],
+              ["Medium","YELLOW","Normal priority"],
+              ["Low","GRAY","Low priority"]
+            ]);
+            await ensureSelect("Gate", [
+              ["NOT RUN","GRAY","No acceptance run recorded"],
+              ["IN PROGRESS","BLUE","Validation is running"],
+              ["PASS","GREEN","Named gate passed for the exact source"],
+              ["FAIL","RED","Named gate failed"],
+              ["BLOCKED","ORANGE","Required prerequisite is unavailable"],
+              ["NOT VERIFIED","PURPLE","Evidence is insufficient"]
+            ]);
+            await ensureBasic("Progress", "NUMBER");
+            await ensureBasic("Workstream", "TEXT");
+            await ensureBasic("Evidence", "TEXT");
+            fields = await readFields();
+
+            const statusField = fields.find(f => f.name === "Status" && f.options);
+            const priorityField = fields.find(f => f.name === "Priority" && f.options);
+            const gateField = fields.find(f => f.name === "Gate" && f.options);
+            const evidenceField = fields.find(f => f.name === "Evidence");
+            const workstreamField = fields.find(f => f.name === "Workstream");
+            const priorityByLabel = labels => {
+              const names = (labels || []).map(l => (typeof l === "string" ? l : l.name || "").toLowerCase());
+              if (names.some(n => ["p0","priority: critical","priority:critical","critical"].includes(n))) return "Critical";
+              if (names.some(n => ["p1","priority: high","priority:high","high"].includes(n))) return "High";
+              if (names.some(n => ["p2","priority: medium","priority:medium","medium"].includes(n))) return "Medium";
+              if (names.some(n => ["p3","priority: low","priority:low","low"].includes(n))) return "Low";
+              return null;
+            };
+            async function findItem(contentId) {
+              let cursor = null;
+              do {
+                const page = await github.graphql(
+                  "query($projectId:ID!,$cursor:String){ node(id:$projectId){ ... on ProjectV2 { items(first:100,after:$cursor){ nodes { id content { ... on Issue { id } ... on PullRequest { id } } } pageInfo { hasNextPage endCursor } } } } }",
+                  { projectId: project.id, cursor }
+                );
+                const connection = page.node.items;
+                const match = connection.nodes.find(item => item.content && item.content.id === contentId);
+                if (match) return match.id;
+                cursor = connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null;
+              } while (cursor);
+              return null;
+            }
+            async function setSelect(itemId, field, optionName) {
+              if (!itemId || !field || !optionName) return;
+              const option = field.options.find(o => o.name.toLowerCase() === optionName.toLowerCase());
+              if (!option) return;
+              await github.graphql(
+                "mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!,$optionId:String!){ updateProjectV2ItemFieldValue(input:{projectId:$projectId,itemId:$itemId,fieldId:$fieldId,value:{singleSelectOptionId:$optionId}}){ projectV2Item { id } } }",
+                { projectId: project.id, itemId, fieldId: field.id, optionId: option.id }
+              );
+            }
+            async function setText(itemId, field, value) {
+              if (!itemId || !field || !value) return;
+              await github.graphql(
+                "mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!,$value:String!){ updateProjectV2ItemFieldValue(input:{projectId:$projectId,itemId:$itemId,fieldId:$fieldId,value:{text:$value}}){ projectV2Item { id } } }",
+                { projectId: project.id, itemId, fieldId: field.id, value: String(value).slice(0,1000) }
+              );
+            }
+            async function addOrUpdate(contentId, statusName, labels, evidenceUrl, workstream) {
+              if (!contentId) return;
+              let itemId = await findItem(contentId);
+              if (!itemId) {
+                const added = await github.graphql(
+                  "mutation($projectId:ID!,$contentId:ID!){ addProjectV2ItemById(input:{projectId:$projectId,contentId:$contentId}) { item { id } } }",
+                  { projectId: project.id, contentId }
+                );
+                itemId = added.addProjectV2ItemById.item.id;
+              }
+              await setSelect(itemId, statusField, statusName);
+              await setSelect(itemId, priorityField, priorityByLabel(labels));
+              await setText(itemId, evidenceField, evidenceUrl);
+              await setText(itemId, workstreamField, workstream);
+            }
+
+            async function syncIssue(issue, action) {
+              if (!issue || issue.pull_request || !issue.node_id) return;
+              let status = null;
+              if (action === "closed") status = "Done";
+              else if (action === "assigned") status = "In Progress";
+              else if (["opened","reopened"].includes(action)) status = "Todo";
+              const workstream = (issue.labels || []).map(l => typeof l === "string" ? l : l.name).find(n => n && n.startsWith("workstream:")) || "General";
+              await addOrUpdate(issue.node_id, status, issue.labels, null, workstream);
+            }
+            async function syncPullRequest(pr, action) {
+              if (!pr || !pr.node_id) return;
+              let status = "In Progress";
+              if (action === "ready_for_review") status = "In Progress";
+              if (action === "converted_to_draft") status = "Todo";
+              if (action === "closed") status = pr.merged ? "Done" : "Todo";
+              await addOrUpdate(pr.node_id, status, pr.labels, null, "Pull Request");
+            }
+
+            if (context.eventName === "workflow_dispatch" && context.payload.inputs.operation === "sync-open-work") {
+              const openItems = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state:"open", per_page:100 });
+              for (const item of openItems) {
+                if (item.pull_request) await syncPullRequest({ ...item, node_id:item.node_id }, "opened");
+                else await syncIssue(item, "opened");
+              }
+              core.info("Synchronized " + openItems.length + " open issue/PR records.");
+            } else if (context.eventName === "issues") {
+              await syncIssue(context.payload.issue, context.payload.action);
+            } else if (context.eventName === "pull_request") {
+              await syncPullRequest(context.payload.pull_request, context.payload.action);
+            } else if (context.eventName === "workflow_run") {
+              const run = context.payload.workflow_run;
+              let associated = (run.pull_requests || []).map(p => p.number);
+              if (!associated.length && run.head_sha) {
+                const response = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha:run.head_sha });
+                associated = response.data.filter(p => p.head.sha === run.head_sha).map(p => p.number);
+              }
+              for (const number of [...new Set(associated)]) {
+                const response = await github.rest.pulls.get({ owner, repo, pull_number:number });
+                const pr = response.data;
+                if (pr.head.sha !== run.head_sha) continue;
+                const gate = run.conclusion === "success" ? "PASS" :
+                  ["failure","timed_out","startup_failure"].includes(run.conclusion) ? "FAIL" :
+                  run.conclusion === "cancelled" ? "BLOCKED" : "NOT VERIFIED";
+                await addOrUpdate(pr.node_id, null, pr.labels, run.html_url, "CI: " + run.name + " / " + run.conclusion);
+                const itemId = await findItem(pr.node_id);
+                await setSelect(itemId, gateField, gate);
+                await setText(itemId, evidenceField, run.html_url);
+              }
+            }
+
+            core.summary
+              .addHeading("Universal Builder Project Management")
+              .addRaw("Project: " + PROJECT_TITLE + "\n")
+              .addLink("Open GitHub Project", project.url || "https://github.com/users/" + owner + "/projects")
+              .addRaw("\nRepository: " + repository.repository.nameWithOwner + "\n")
+              .addRaw("Fields verified: " + fields.map(f => f.name).join(", ") + "\n")
+              .addRaw("Event: " + context.eventName + "\n")
+              .write();
+            core.info("Project V2 ready: " + (project.url || ("project #" + project.number)));
