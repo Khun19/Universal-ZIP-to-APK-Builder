@@ -17,7 +17,7 @@ The bootstrap workflow creates or reuses the private user-owned Project V2 named
 
 | Field | Type | Purpose |
 |---|---|---|
-| Status | GitHub default single-select | Todo / In Progress / In Review / Done (uses available board options) |
+| Status | GitHub default single-select | Todo / In Progress / Done (GitHub default options) |
 | Priority | Single-select | Critical / High / Medium / Low |
 | Gate | Single-select | NOT RUN / IN PROGRESS / PASS / FAIL / BLOCKED / NOT VERIFIED |
 | Progress | Number | Explicitly recorded completion percentage; never inferred from PR state |
@@ -37,12 +37,14 @@ The board is private by default. Do not make it public unless the repository own
 4. On `workflow_dispatch` with `sync-open-work`, adds currently open repository issues and PRs.
 5. Never closes issues, merges PRs, changes branch protection, or claims device acceptance from CI.
 
+The `workflow_run` event is only delivered after this workflow exists on the default branch. Until the PR is merged, lifecycle-event execution is testable but workflow-completion-to-board synchronization remains pending.
+
 ## One-time repository setup
 
 The GitHub Projects V2 GraphQL API requires a token with project access; the repository's default `GITHUB_TOKEN` does not provide Projects V2 write access.
 
 1. Create a fine-grained personal access token for the repository owner.
-2. Grant **Projects: Read and write** for the owner's projects, plus repository **Issues: Read** and **Pull requests: Read** access for this repository. Use the minimum available repository scope.
+2. Grant **Projects: Read and write** for the owner's projects, plus repository **Contents: Read**, **Issues: Read**, and **Pull requests: Read** access for this repository (repository metadata is also required). Use the minimum available repository scope.
 3. Add the token as the repository Actions secret named `GH_PROJECTS_TOKEN`.
 4. Open **Actions → Project Management Control Center → Run workflow** on `main`.
 5. Choose `bootstrap` and run it. Review the workflow summary and confirm the private Project V2 URL.
