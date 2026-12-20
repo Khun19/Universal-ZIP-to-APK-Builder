@@ -196,8 +196,9 @@ The CI workflow now runs `scripts/sandbox-capability-audit.mjs` and uploads
 
 - whether user/mount/PID/network namespaces can be created unprivileged and through non-interactive sudo;
 - whether privileged network namespaces have no default route;
-- whether sudo can create a child cgroup, write/read back CPU, memory and PID
-  limits, and expose cgroup.kill (a permission check alone is not accepted);
+- whether sudo can behaviorally enforce CPU throttling, memory OOM limits and
+  PID fork limits in a child cgroup, then terminate a process tree with
+  cgroup.kill and verify the cgroup is empty;
 - whether a newly created network namespace has no IPv4 default route (the probe treats route presence as failure);
 - whether a private mount namespace can enforce both tmpfs byte and inode limits
   (RAM-backed; requires cgroup memory limits);
@@ -209,9 +210,9 @@ The CI workflow now runs `scripts/sandbox-capability-audit.mjs` and uploads
 - whether the trusted supervisor executable is installed.
 
 The audit is deliberately non-authorizing: `productionReady` is always
-`false`. Namespace creation alone is not sufficient. A writable cgroup
-controller check is not itself proof that limits were applied to a running
-build. A quota mount candidate is not proof that a per-build hard quota was
+`false`. Namespace creation alone is not sufficient. A writable cgroup controller check is not itself proof that limits were applied
+to a running build; the behavioral probe improves evidence but is still not a
+production supervisor or adversarial escape test. A quota mount candidate is not proof that a per-build hard quota was
 created and enforced. CI evidence must be inspected before selecting the
 supervisor backend. The audit also tests the privileged sudo path and a
 1 MiB/16-inode tmpfs quota in a private mount namespace; these probes are
