@@ -574,3 +574,13 @@ test('Production sandbox admission fails closed until every OS isolation control
     },
   );
 });
+
+test('Production upload entrypoints enforce the sandbox gate before worker execution', () => {
+  const serverSource = fs.readFileSync(path.resolve('lib/server.ts'), 'utf8');
+  const httpSource = fs.readFileSync(path.resolve('lib/server-http.ts'), 'utf8');
+  for (const [name, source] of [['server.ts', serverSource], ['server-http.ts', httpSource]] as const) {
+    assert.ok(source.includes("import { assertProductionSandboxAvailable } from './sandbox-adapter.ts';"), `${name} must import the sandbox gate`);
+    assert.ok(source.includes('assertProductionSandboxAvailable();'), `${name} must invoke the sandbox gate`);
+    assert.ok(source.indexOf('assertProductionSandboxAvailable();') < source.indexOf('executeBuildJob('), `${name} must gate before executing the worker`);
+  }
+});
