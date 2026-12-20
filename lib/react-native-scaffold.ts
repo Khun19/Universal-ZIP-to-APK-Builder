@@ -1,11 +1,8 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { createUntrustedBuildEnvironment } from './build-environment.ts';
-
-const execFileAsync = promisify(execFile);
+import { runSandboxCommand } from './sandbox-adapter.ts';
 
 export interface ReactNativeScaffoldResult {
   reactNativeVersion: string;
@@ -123,20 +120,14 @@ export async function generateReactNativeAndroidScaffold(
   const generatedAndroid = path.join(scaffoldProject, 'android');
 
   try {
-    await execFileAsync(
-      'npx',
-      [
-        '--yes',
-        `@react-native-community/cli@${cliVersion}`,
-        'init',
-        'BuilderScaffold',
-        '--version',
-        reactNativeVersion,
-        '--skip-install',
-        '--skip-git-init',
-      ],
-      { cwd: tempRoot, timeout: Number(environment.BUILD_TIMEOUT_MS) || 30 * 60 * 1000, maxBuffer: 8 * 1024 * 1024, env: environment },
-    );
+    await runSandboxCommand({
+      schemaVersion: 1, command: 'npx',
+      args: ['--yes', `@react-native-community/cli@${cliVersion}`, 'init', 'BuilderScaffold', '--version', reactNativeVersion, '--skip-install', '--skip-git-init'],
+      cwd: tempRoot, workspaceRoot: tempRoot,
+      env: Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+      timeoutMs: Number(environment.BUILD_TIMEOUT_MS) || 30 * 60 * 1000,
+      maxOutputBytes: 8 * 1024 * 1024, resourceProfile: 'build', networkPolicy: 'dependency-proxy',
+    });
 
     const required = [
       path.join(generatedAndroid, 'settings.gradle'),
@@ -224,23 +215,14 @@ export async function generateReactNativeAndroidScaffold(
     const androidAssetsPath = path.join(androidPath, 'app', 'src', 'main', 'assets');
     const jsBundlePath = path.join(androidAssetsPath, 'index.android.bundle');
     fs.mkdirSync(androidAssetsPath, { recursive: true });
-    await execFileAsync(
-      reactNativeCli,
-      [
-        'bundle',
-        '--platform', 'android',
-        '--dev', 'true',
-        '--entry-file', entryFile,
-        '--bundle-output', jsBundlePath,
-        '--assets-dest', path.join(androidPath, 'app', 'src', 'main', 'res'),
-      ],
-      {
-        cwd: projectRoot,
-        timeout: Number(environment.BUILD_TIMEOUT_MS) || 30 * 60 * 1000,
-        maxBuffer: 8 * 1024 * 1024,
-        env: environment,
-      },
-    );
+    await runSandboxCommand({
+      schemaVersion: 1, command: reactNativeCli,
+      args: ['bundle', '--platform', 'android', '--dev', 'true', '--entry-file', entryFile, '--bundle-output', jsBundlePath, '--assets-dest', path.join(androidPath, 'app', 'src', 'main', 'res')],
+      cwd: projectRoot, workspaceRoot: projectRoot,
+      env: Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+      timeoutMs: Number(environment.BUILD_TIMEOUT_MS) || 30 * 60 * 1000,
+      maxOutputBytes: 8 * 1024 * 1024, resourceProfile: 'build', networkPolicy: 'deny',
+    });
     if (!fs.existsSync(jsBundlePath) || fs.statSync(jsBundlePath).size === 0) {
       throw new Error('React Native bundle command completed without creating android/app/src/main/assets/index.android.bundle.');
     }
