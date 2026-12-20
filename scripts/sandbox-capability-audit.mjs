@@ -51,8 +51,8 @@ function rootMount() {
 export function collectSandboxCapabilityReport() {
   const linux = process.platform === 'linux';
   const cgroupRoot = '/sys/fs/cgroup';
-  const controllers = readText(path.join(cgroupRoot, 'cgroup.controllers')).split(/\\s+/).filter(Boolean);
-  const subtreeControl = readText(path.join(cgroupRoot, 'cgroup.subtree_control')).split(/\\s+/).filter(Boolean);
+  const controllers = readText(path.join(cgroupRoot, 'cgroup.controllers')).split(/\s+/).filter(Boolean);
+  const subtreeControl = readText(path.join(cgroupRoot, 'cgroup.subtree_control')).split(/\s+/).filter(Boolean);
   let cgroupWritable = false;
   try { fs.accessSync(cgroupRoot, fs.constants.W_OK); cgroupWritable = true; } catch {}
   const requiredControllers = ['cpu', 'memory', 'pids'];
