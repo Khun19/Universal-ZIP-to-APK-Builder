@@ -1,22 +1,33 @@
 /**
- * Production sandbox admission gate.
+ * Trusted Sandbox Supervisor adapter.
  *
- * IMPORTANT: this is deliberately fail-closed. The current Worker still has
- * direct child_process call sites and no verified OS supervisor is installed.
- * Environment sanitization, PRoot, a disposable CI job, or a capability probe
- * is not an acceptable substitute for process/filesystem/network/resource
- * isolation. Do not add an environment-variable bypass.
- *
- * This module becomes the single admission point for the production adapter.
- * It must only be changed to admit builds after the supervisor actually owns
- * command execution and its adversarial tests prove every required control.
+ * The adapter accepts structured argv only. It never evaluates a command
+ * string, never invokes a shell itself, and never falls back to host execution.
+ * Production upload admission remains fail-closed until the installed
+ * root-owned supervisor passes the full self-test and adversarial suite.
  */
+import { spawn } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+const SUPERVISOR_PATH = '/usr/local/libexec/rz-sandbox-supervisor';
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+
 export class SandboxUnavailableError extends Error {
   readonly code = 'RZ_SANDBOX_UNAVAILABLE';
 
   constructor(reason: string) {
     super(`Production build blocked (fail-closed): ${reason}`);
     this.name = 'SandboxUnavailableError';
+  }
+}
+
+export class SandboxCommandError extends Error {
+  readonly code = 'RZ_SANDBOX_COMMAND_FAILED';
+  constructor(message: string, readonly exitCode?: number, readonly stdout = '', readonly stderr = '') {
+    super(message);
+    this.name = 'SandboxCommandError';
   }
 }
 
@@ -29,10 +40,131 @@ export const REQUIRED_SANDBOX_CONTROLS = [
   'host filesystem and credential isolation',
 ] as const;
 
+export type SandboxResourceProfile = 'build' | 'metadata';
+
+export interface SandboxExecutionRequest {
+  schemaVersion: 1;
+  command: string;
+  args: string[];
+  cwd: string;
+  workspaceRoot: string;
+  env: Record<string, string>;
+  timeoutMs: number;
+  maxOutputBytes?: number;
+  resourceProfile: SandboxResourceProfile;
+  networkPolicy: 'deny' | 'dependency-proxy';
+}
+
+export interface SandboxExecutionResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}
+
+function isWithin(root: string, candidate: string): boolean {
+  const relative = path.relative(path.resolve(root), path.resolve(candidate));
+  return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
+}
+
+export function validateSandboxExecutionRequest(request: SandboxExecutionRequest): void {
+  if (!request || request.schemaVersion !== 1) throw new TypeError('Unsupported sandbox execution manifest schema.');
+  if (typeof request.command !== 'string' || !request.command.trim() || request.command.includes('\0')) {
+    throw new TypeError('Sandbox command must be a non-empty executable path/name without NUL bytes.');
+  }
+  if (!Array.isArray(request.args) || request.args.some(arg => typeof arg !== 'string' || arg.includes('\0'))) {
+    throw new TypeError('Sandbox argv must contain only NUL-free strings.');
+  }
+  if (!path.isAbsolute(request.cwd) || !path.isAbsolute(request.workspaceRoot) || !isWithin(request.workspaceRoot, request.cwd)) {
+    throw new TypeError('Sandbox cwd must be an absolute path inside the declared workspace root.');
+  }
+  if (!Number.isSafeInteger(request.timeoutMs) || request.timeoutMs < 1 || request.timeoutMs > 60 * 60 * 1000) {
+    throw new TypeError('Sandbox timeout must be between 1 ms and 1 hour.');
+  }
+  if (!['build', 'metadata'].includes(request.resourceProfile)) throw new TypeError('Unknown sandbox resource profile.');
+  if (!['deny', 'dependency-proxy'].includes(request.networkPolicy)) throw new TypeError('Unknown sandbox network policy.');
+  if (!request.env || typeof request.env !== 'object' || Array.isArray(request.env)) throw new TypeError('Sandbox env must be a plain string map.');
+  for (const [key, value] of Object.entries(request.env)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== 'string' || value.includes('\0')) {
+      throw new TypeError(`Invalid sandbox environment entry: ${key}`);
+    }
+    if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|PROXY)/i.test(key)) {
+      throw new TypeError(`Credential-bearing environment variable is forbidden: ${key}`);
+    }
+  }
+  const outputLimit = request.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  if (!Number.isSafeInteger(outputLimit) || outputLimit < 1024 || outputLimit > 64 * 1024 * 1024) {
+    throw new TypeError('Sandbox output limit must be between 1 KiB and 64 MiB.');
+  }
+}
+
+function assertSupervisorFile(): void {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(SUPERVISOR_PATH);
+  } catch {
+    throw new SandboxUnavailableError(`trusted supervisor is not installed at ${SUPERVISOR_PATH}`);
+  }
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.uid !== 0 || (stat.mode & 0o022) !== 0 || (stat.mode & 0o111) === 0) {
+    throw new SandboxUnavailableError('trusted supervisor ownership, file type, permissions or executable mode are invalid');
+  }
+}
+
+export async function runSandboxCommand(request: SandboxExecutionRequest): Promise<SandboxExecutionResult> {
+  validateSandboxExecutionRequest(request);
+  assertSupervisorFile();
+  const manifest = Buffer.from(JSON.stringify(request), 'utf8');
+  if (manifest.length > MAX_MANIFEST_BYTES) throw new TypeError('Sandbox execution manifest exceeds the size limit.');
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(SUPERVISOR_PATH, ['run', '--manifest-stdin'], {
+      cwd: '/',
+      env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const outputLimit = request.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+    let stdout = '';
+    let stderr = '';
+    let outputBytes = 0;
+    let settled = false;
+    const settleError = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    };
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      settleError(new SandboxCommandError(`Sandbox supervisor exceeded timeout (${request.timeoutMs} ms); supervisor cleanup status is unverified.`, undefined, stdout, stderr));
+    }, request.timeoutMs + 10_000);
+
+    const collect = (target: 'stdout' | 'stderr', chunk: Buffer) => {
+      outputBytes += chunk.length;
+      if (outputBytes > outputLimit) {
+        child.kill('SIGKILL');
+        settleError(new SandboxCommandError('Sandbox command exceeded its bounded output limit; supervisor cleanup status is unverified.', undefined, stdout, stderr));
+        return;
+      }
+      if (target === 'stdout') stdout += chunk.toString('utf8');
+      else stderr += chunk.toString('utf8');
+    };
+    child.stdout.on('data', chunk => collect('stdout', chunk));
+    child.stderr.on('data', chunk => collect('stderr', chunk));
+    child.on('error', error => settleError(new SandboxUnavailableError(`cannot launch trusted supervisor: ${error.message}`)));
+    child.on('close', (code, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) resolve({ stdout, stderr, exitCode: 0 });
+      else reject(new SandboxCommandError(`Sandbox supervisor command failed (exit=${String(code)}, signal=${String(signal)}).`, code ?? undefined, stdout, stderr));
+    });
+    child.stdin.on('error', error => settleError(new SandboxUnavailableError(`cannot send execution manifest to supervisor: ${error.message}`)));
+    child.stdin.end(manifest);
+  });
+}
+
 /**
- * Refuse production execution until a trusted supervisor is integrated.
- * This function intentionally has no env/config override: untrusted project
- * data must never be able to disable the security gate.
+ * Refuse production execution until a trusted supervisor is installed and
+ * verified. This admission check deliberately has no env/config override.
  */
 export function assertProductionSandboxAvailable(): never {
   throw new SandboxUnavailableError(
