@@ -1,10 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { createUntrustedBuildEnvironment } from './build-environment.ts';
-
-const execFileAsync = promisify(execFile);
+import { runSandboxCommand } from './sandbox-adapter.ts';
 
 type PackageManager = 'pnpm' | 'npm' | 'yarn' | 'bun';
 
@@ -90,11 +87,12 @@ export async function syncCapacitorAndroid(
 
     const add = capacitorCommand(manager, 'add');
     logs.push(`Android platform missing or incomplete; running: ${add.command} ${add.args.join(' ')}`);
-    const addResult = await execFileAsync(add.command, add.args, {
-      cwd: projectPath,
-      timeout: 10 * 60 * 1000,
-      maxBuffer: 4 * 1024 * 1024,
-      env: buildEnvironment,
+    const addResult = await runSandboxCommand({
+      schemaVersion: 1, command: add.command, args: add.args,
+      cwd: path.resolve(projectPath), workspaceRoot: path.resolve(projectPath),
+      env: Object.fromEntries(Object.entries(buildEnvironment).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+      timeoutMs: 10 * 60 * 1000, maxOutputBytes: 4 * 1024 * 1024,
+      resourceProfile: 'build', networkPolicy: 'dependency-proxy',
     });
 
     if (addResult.stdout) logs.push(`[Capacitor add]: ${String(addResult.stdout)}`);
