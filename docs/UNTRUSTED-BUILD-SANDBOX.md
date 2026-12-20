@@ -187,3 +187,39 @@ all untrusted command execution and pass adversarial regression tests.
 server entrypoints are rejected with
 `RZ_SANDBOX_UNAVAILABLE`. This intentionally blocks production builds until
 the enforcement implementation and acceptance tests are complete.
+
+
+## Capability audit evidence (diagnostic only)
+
+The CI workflow now runs `scripts/sandbox-capability-audit.mjs` and uploads
+`rz-sandbox-capability-audit` as a 14-day artifact. It records:
+
+- whether user/mount/PID/network namespaces can be created;
+- whether a new network namespace has no default route;
+- cgroup v2 controllers and whether a writable delegated subtree is available;
+- whether cgroup.kill is available for reliable teardown;
+- root filesystem type and whether project-quota mount options are present;
+- whether the trusted supervisor executable is installed.
+
+The audit is deliberately non-authorizing: `productionReady` is always
+`false`. Namespace creation alone is not sufficient. A writable cgroup
+controller check is not itself proof that limits were applied to a running
+build. A quota mount candidate is not proof that a per-build hard quota was
+created and enforced. CI evidence must be inspected before selecting the
+supervisor backend.
+
+### Initial execution-environment feasibility observation
+
+A diagnostic check in the current assistant execution container found:
+
+- user/mount/PID/network namespace creation: PASS;
+- cgroup v2 controllers `cpu`, `memory`, `pids` present: PASS;
+- writable delegated cgroup v2 subtree: FAIL (cgroup root not writable);
+- root filesystem: OverlayFS, not an ext4/XFS project-quota mount;
+- Bubblewrap and quota administration tools: unavailable.
+
+This is evidence about the current assistant execution container only, **not**
+the production Worker host or GitHub Actions runner. It does not authorize
+production builds. Hard disk quota enforcement and cgroup resource enforcement
+remain blocked until the actual deployment environment provides the required
+delegation and quota-capable filesystem.
