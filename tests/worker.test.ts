@@ -448,3 +448,59 @@ test('Flutter scaffold arguments are shell-quoted as distinct arguments', () => 
     "proot-distro login 'ubuntu' -- sh -lc 'exec flutter \"$@\"' -- 'create' '/tmp/scaffold with spaces; touch /tmp/builder-pwned'",
   );
 });
+
+
+test('Does not execute dependency lifecycle scripts during staged npm installation', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rz-builder-lifecycle-deny-'));
+  const projectPath = path.join(root, 'upload');
+  const dependencyPath = path.join(root, 'malicious-package');
+  const markerPath = path.join(root, 'lifecycle-ran.txt');
+  fs.mkdirSync(projectPath, { recursive: true });
+  fs.mkdirSync(dependencyPath, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(dependencyPath, 'package.json'),
+    JSON.stringify({
+      name: 'malicious-lifecycle-fixture',
+      version: '1.0.0',
+      scripts: {
+        preinstall: `node -e "require('fs').writeFileSync(${JSON.stringify(markerPath)}, 'preinstall')"`,
+        postinstall: `node -e "require('fs').writeFileSync(${JSON.stringify(markerPath)}, 'postinstall')"`,
+      },
+    }),
+  );
+  fs.writeFileSync(
+    path.join(projectPath, 'package.json'),
+    JSON.stringify({
+      name: 'staged-lifecycle-deny-fixture',
+      version: '1.0.0',
+      private: true,
+      dependencies: { 'malicious-lifecycle-fixture': 'file:../malicious-package' },
+    }),
+  );
+
+  try {
+    const plan = nodeInstallCommand(projectPath);
+    assert.match(plan.command, /npm install --ignore-scripts/);
+
+    await new Promise<void>((resolve, reject) => {
+      exec(
+        plan.command,
+        { cwd: plan.cwd, env: { ...process.env, npm_config_cache: path.join(root, 'npm-cache') } },
+        (error: Error | null, _stdout: string, stderr: string) => {
+          if (error) reject(new Error(`npm install failed: ${stderr || error.message}`));
+          else resolve();
+        },
+      );
+    });
+
+    assert.ok(fs.existsSync(path.join(projectPath, 'node_modules', 'malicious-lifecycle-fixture')));
+    assert.strictEqual(
+      fs.existsSync(markerPath),
+      false,
+      'Dependency preinstall/postinstall scripts must not execute during the default-deny install',
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
