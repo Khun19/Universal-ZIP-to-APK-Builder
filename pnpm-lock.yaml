@@ -618,6 +618,9 @@ importers:
 
   lib/build-engine:
     dependencies:
+      '@workspace/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
       '@workspace/shared':
         specifier: workspace:*
         version: link:../shared
@@ -669,6 +672,12 @@ importers:
       drizzle-kit:
         specifier: ^0.31.10
         version: 0.31.10
+
+  lib/sandbox:
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 25.9.5
 
   lib/security:
     dependencies:
