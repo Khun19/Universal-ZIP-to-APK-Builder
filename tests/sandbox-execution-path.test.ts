@@ -28,6 +28,12 @@ test('the adapter launches only the fixed trusted supervisor path', () => {
   assert.doesNotMatch(source, /exec\(|execSync\(|execFileSync\(/);
 });
 
+test('the readiness check cannot override the trusted supervisor path via environment', () => {
+  const source = fs.readFileSync(path.join(root, 'scripts/verify-sandbox-supervisor.mjs'), 'utf8');
+  assert.match(source, /const helper = ['"]\/usr\/local\/libexec\/rz-sandbox-supervisor['"]/);
+  assert.doesNotMatch(source, /RZ_SANDBOX_SUPERVISOR_PATH|process\.env/);
+});
+
 test('legacy Docker worker and image entrypoint fail closed without spawning commands', () => {
   const worker = fs.readFileSync(path.join(root, 'worker/src/index.ts'), 'utf8');
   const imageEntrypoint = fs.readFileSync(path.join(root, 'docker/android-builder/run-build.mjs'), 'utf8');
