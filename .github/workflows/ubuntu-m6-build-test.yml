@@ -108,9 +108,13 @@ jobs:
           echo "Source commit: $SOURCE_COMMIT"
           echo "Workflow checkout/merge SHA: $WORKFLOW_SHA"
 
+      - name: Run M6 security and worker unit tests
+        run: |
+          pnpm exec tsx --test tests/worker.test.ts
+          pnpm exec tsx --test tests/apk-identity-gate.test.ts
+
       - name: Run M6 React Native pipeline test
         run: |
-          pnpm exec tsx --test tests/apk-identity-gate.test.ts
           RUN_ANDROID_INTEGRATION=1 pnpm exec tsx --test tests/react-native-pipeline.test.ts tests/react-native-bare-scaffold.test.ts
 
       - name: Find APK
