@@ -11,7 +11,9 @@ test('sandbox capability audit is diagnostic and never authorizes production exe
   assert.equal(typeof report.controls.privilegedNamespaceCreation, 'boolean');
   assert.equal(typeof report.controls.privilegedNetworkNamespaceHasNoDefaultRoute, 'boolean');
   assert.equal(typeof report.controls.privilegedCgroupRootWritable, 'boolean');
+  assert.equal(typeof report.controls.privilegedCgroupCpuMemoryPidLimitsEnforced, 'boolean');
   assert.equal(typeof report.controls.boundedTmpfsByteAndInodeQuota, 'boolean');
+  assert.equal(typeof report.controls.boundedLoopbackFilesystemByteAndInodeQuota, 'boolean');
   assert.equal(typeof report.controls.cgroupLimitWriteReadback, 'boolean');
   assert.equal(typeof report.controls.hardDiskQuotaMountCandidate, 'boolean');
   assert.equal(typeof report.controls.trustedSupervisorInstalled, 'boolean');
