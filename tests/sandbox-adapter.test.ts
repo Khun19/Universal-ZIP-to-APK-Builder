@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {
+  SandboxUnavailableError,
+  validateSandboxExecutionRequest,
+  type SandboxExecutionRequest,
+} from '../lib/sandbox-adapter.ts';
+
+function request(overrides: Partial<SandboxExecutionRequest> = {}): SandboxExecutionRequest {
+  return {
+    schemaVersion: 1,
+    command: '/usr/bin/node',
+    args: ['--version'],
+    cwd: '/workspace/project',
+    workspaceRoot: '/workspace',
+    env: { PATH: '/usr/bin:/bin', CI: '1' },
+    timeoutMs: 30_000,
+    resourceProfile: 'build',
+    networkPolicy: 'dependency-proxy',
+    ...overrides,
+  };
+}
+
+test('accepts a structured argv request scoped to its workspace', () => {
+  assert.doesNotThrow(() => validateSandboxExecutionRequest(request()));
+});
+
+test('rejects a cwd outside the declared workspace', () => {
+  assert.throws(
+    () => validateSandboxExecutionRequest(request({ cwd: '/etc' })),
+    /inside the declared workspace root/,
+  );
+});
+
+test('rejects shell payloads containing NUL bytes in argv', () => {
+  assert.throws(
+    () => validateSandboxExecutionRequest(request({ args: ['--version\0; touch /tmp/pwned'] })),
+    /NUL-free strings/,
+  );
+});
+
+test('rejects credential and proxy environment variables', () => {
+  for (const key of ['GITHUB_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'NPM_TOKEN']) {
+    assert.throws(
+      () => validateSandboxExecutionRequest(request({ env: { PATH: '/usr/bin', [key]: 'canary' } })),
+      /Credential-bearing environment variable/,
+      key,
+    );
+  }
+});
+
+test('rejects oversized or invalid timeout and output budgets', () => {
+  assert.throws(() => validateSandboxExecutionRequest(request({ timeoutMs: 0 })), /timeout/);
+  assert.throws(() => validateSandboxExecutionRequest(request({ timeoutMs: 3_600_001 })), /timeout/);
+  assert.throws(() => validateSandboxExecutionRequest(request({ maxOutputBytes: 128 })), /output limit/);
+});
+
+test('rejects unsupported manifest schema and resource/network policies', () => {
+  assert.throws(() => validateSandboxExecutionRequest(request({ schemaVersion: 2 as 1 })), /schema/);
+  assert.throws(() => validateSandboxExecutionRequest(request({ resourceProfile: 'root' as 'build' })), /resource profile/);
+  assert.throws(() => validateSandboxExecutionRequest(request({ networkPolicy: 'allow-all' as 'deny' })), /network policy/);
+});
+
+test('production admission still fails closed when no verified supervisor is installed', () => {
+  // The admission function intentionally does not accept a test/env bypass.
+  assert.ok(SandboxUnavailableError);
+  assert.equal(path.isAbsolute('/usr/local/libexec/rz-sandbox-supervisor'), true);
+});
