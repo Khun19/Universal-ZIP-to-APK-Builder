@@ -98,17 +98,22 @@ export function validateSandboxExecutionRequest(request: SandboxExecutionRequest
 }
 
 function assertSupervisorFile(): void {
-  for (const directory of ['/usr', '/usr/local', '/usr/local/libexec']) {
-    const parent = fs.lstatSync(directory);
-    if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== 0 || (parent.mode & 0o022) !== 0) {
-      throw new SandboxUnavailableError(`unsafe supervisor directory: ${directory}`);
+  try {
+    for (const directory of ['/usr', '/usr/local', '/usr/local/libexec']) {
+      const parent = fs.lstatSync(directory);
+      if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== 0 || (parent.mode & 0o022) !== 0) {
+        throw new SandboxUnavailableError('unsafe supervisor directory: ' + directory);
+      }
     }
+  } catch (error) {
+    if (error instanceof SandboxUnavailableError) throw error;
+    throw new SandboxUnavailableError('trusted supervisor directory chain is missing or unreadable');
   }
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(SUPERVISOR_PATH);
   } catch {
-    throw new SandboxUnavailableError(`trusted supervisor is not installed at ${SUPERVISOR_PATH}`);
+    throw new SandboxUnavailableError('trusted supervisor is not installed at ' + SUPERVISOR_PATH);
   }
   if (stat.isSymbolicLink() || !stat.isFile() || stat.uid !== 0 || (stat.mode & 0o022) !== 0 || (stat.mode & 0o4000) === 0 || (stat.mode & 0o111) === 0 || (stat.mode & 0o007) !== 0) {
     throw new SandboxUnavailableError('trusted supervisor ownership, file type, permissions or executable mode are invalid');
