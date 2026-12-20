@@ -87,7 +87,7 @@ export function validateSandboxExecutionRequest(request: SandboxExecutionRequest
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== 'string' || value.includes('\0')) {
       throw new TypeError(`Invalid sandbox environment entry: ${key}`);
     }
-    if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|PROXY)/i.test(key)) {
+    if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|AUTH|PROXY)/i.test(key)) {
       throw new TypeError(`Credential-bearing environment variable is forbidden: ${key}`);
     }
   }
