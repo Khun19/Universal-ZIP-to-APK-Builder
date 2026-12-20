@@ -226,7 +226,6 @@ export async function injectAndroidWrapper(
     );
 
     try {
-      const { execFileSync } = require('child_process');
       const environment = createUntrustedBuildEnvironment(process.env, projectDir);
       await runSandboxCommand({
         schemaVersion: 1, command: 'python',
