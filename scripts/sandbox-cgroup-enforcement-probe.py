@@ -66,6 +66,7 @@ while time.monotonic()<end: n+=1
         p.wait(timeout=8)
     finally:
         ready.unlink(missing_ok=True)
+        ready.parent.rmdir()
     after = read_kv("cpu.stat").get("nr_throttled", 0)
     report["cpuThrottling"] = after > before
 
@@ -133,6 +134,11 @@ else:
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if read_kv("cgroup.events").get("populated", 1) == 0:
+                break
+            time.sleep(.02)
         events = read_kv("cgroup.events")
         report["processTreeKill"] = events.get("populated", 1) == 0
     finally:
