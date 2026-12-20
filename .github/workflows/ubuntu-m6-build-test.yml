@@ -97,6 +97,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --config.node-linker=hoisted
 
+      - name: Typecheck workspace after dependency installation
+        run: pnpm run typecheck
+
       - name: Resolve source and workflow commit identities
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
