@@ -142,6 +142,13 @@ jobs:
           pnpm exec tsx --test tests/worker.test.ts tests/build-environment-security.test.ts tests/sandbox-capability-audit.test.mjs tests/sandbox-adapter.test.ts tests/sandbox-execution-path.test.ts
           pnpm exec tsx --test tests/apk-identity-gate.test.ts
 
+      - name: Enforce production sandbox readiness
+        if: steps.sandbox-supervisor.outputs.ready != 'true'
+        shell: bash
+        run: |
+          echo "::error::M6 APK build and attestation are BLOCKED: the trusted root-owned sandbox supervisor is not installed and verified."
+          exit 1
+
       - name: Run M6 React Native pipeline test
         if: steps.sandbox-supervisor.outputs.ready == 'true'
         run: |
