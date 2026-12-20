@@ -236,8 +236,9 @@ export async function generateReactNativeAndroidScaffold(
       ],
       {
         cwd: projectRoot,
-        timeout: Number(process.env.BUILD_TIMEOUT_MS) || 30 * 60 * 1000,
+        timeout: Number(environment.BUILD_TIMEOUT_MS) || 30 * 60 * 1000,
         maxBuffer: 8 * 1024 * 1024,
+        env: environment,
       },
     );
     if (!fs.existsSync(jsBundlePath) || fs.statSync(jsBundlePath).size === 0) {
