@@ -104,7 +104,7 @@ function assertSupervisorFile(): void {
   } catch {
     throw new SandboxUnavailableError(`trusted supervisor is not installed at ${SUPERVISOR_PATH}`);
   }
-  if (stat.isSymbolicLink() || !stat.isFile() || stat.uid !== 0 || (stat.mode & 0o4022) !== 0 || (stat.mode & 0o4000) === 0 || (stat.mode & 0o111) === 0 || (stat.mode & 0o007) !== 0) {
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.uid !== 0 || (stat.mode & 0o022) !== 0 || (stat.mode & 0o4000) === 0 || (stat.mode & 0o111) === 0 || (stat.mode & 0o007) !== 0) {
     throw new SandboxUnavailableError('trusted supervisor ownership, file type, permissions or executable mode are invalid');
   }
 }
