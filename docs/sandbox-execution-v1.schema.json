@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rz-builder.invalid/schemas/sandbox-execution-v1.schema.json",
+  "title": "RZ Builder Sandbox Execution Request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "command",
+    "args",
+    "cwd",
+    "workspaceRoot",
+    "env",
+    "timeoutMs",
+    "resourceProfile",
+    "networkPolicy"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "command": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^[^\\u0000]+$" },
+    "args": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": { "type": "string", "maxLength": 32768, "pattern": "^[^\\u0000]*$" }
+    },
+    "cwd": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "workspaceRoot": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "env": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^(?!.*(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|AUTH|PROXY))[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "additionalProperties": { "type": "string", "maxLength": 32768 }
+    },
+    "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 3600000 },
+    "maxOutputBytes": { "type": "integer", "minimum": 1024, "maximum": 67108864 },
+    "resourceProfile": { "enum": ["build", "metadata"] },
+    "networkPolicy": { "enum": ["deny", "dependency-proxy"] }
+  }
+}
