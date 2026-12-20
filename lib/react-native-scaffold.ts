@@ -96,6 +96,7 @@ export function resolveReactNativeEntryFile(projectPath: string): string {
 export async function generateReactNativeAndroidScaffold(
   projectPath: string,
   declaredReactNativeVersion: unknown,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<ReactNativeScaffoldResult> {
   const projectRoot = path.resolve(projectPath);
   const androidPath = path.join(projectRoot, 'android');
@@ -133,7 +134,7 @@ export async function generateReactNativeAndroidScaffold(
         '--skip-install',
         '--skip-git-init',
       ],
-      { cwd: tempRoot, timeout: Number(process.env.BUILD_TIMEOUT_MS) || 30 * 60 * 1000, maxBuffer: 8 * 1024 * 1024 },
+      { cwd: tempRoot, timeout: Number(environment.BUILD_TIMEOUT_MS) || 30 * 60 * 1000, maxBuffer: 8 * 1024 * 1024, env: environment },
     );
 
     const required = [
