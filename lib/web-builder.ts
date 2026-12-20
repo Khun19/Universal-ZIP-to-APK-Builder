@@ -1,10 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { execFile, execFileSync } from 'child_process';
-import { promisify } from 'util';
 import { createUntrustedBuildEnvironment } from './build-environment.ts';
-
-const execFileAsync = promisify(execFile);
+import { runSandboxCommand } from './sandbox-adapter.ts';
 
 export interface WebBuildResult {
   success: boolean;
@@ -92,12 +89,7 @@ function detectPackageManager(projectPath: string): PackageManager {
   if (fs.existsSync(path.join(projectPath, 'pnpm-lock.yaml'))) return 'pnpm';
 
   if (fs.existsSync(path.join(projectPath, 'bun.lock')) || fs.existsSync(path.join(projectPath, 'bun.lockb'))) {
-    try {
-      execFileSync('bun', ['--version'], { stdio: 'ignore' });
-      return 'bun';
-    } catch {
-      return 'pnpm';
-    }
+    return 'bun';
   }
 
   if (fs.existsSync(path.join(projectPath, 'yarn.lock'))) return 'yarn';
@@ -271,14 +263,21 @@ export function isMinimumReleaseAgeViolation(output: string): boolean {
 }
 
 async function runCommand(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string }> {
-  const result = await execFileAsync(command, args, {
-    cwd,
-    timeout: 10 * 60 * 1000,
-    maxBuffer: 4 * 1024 * 1024,
-    env: createUntrustedBuildEnvironment(process.env, cwd, env),
+  const safeEnv = createUntrustedBuildEnvironment(process.env, cwd, env);
+  const result = await runSandboxCommand({
+    schemaVersion: 1,
+    command,
+    args,
+    cwd: path.resolve(cwd),
+    workspaceRoot: path.resolve(cwd),
+    env: Object.fromEntries(Object.entries(safeEnv).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+    timeoutMs: 10 * 60 * 1000,
+    maxOutputBytes: 4 * 1024 * 1024,
+    resourceProfile: 'build',
+    networkPolicy: 'dependency-proxy',
   });
 
-  return { stdout: String(result.stdout ?? ''), stderr: String(result.stderr ?? '') };
+  return { stdout: result.stdout, stderr: result.stderr };
 }
 
 async function patchWorkboxBeforePwaBuild(projectPath: string, logs: string[]): Promise<void> {
