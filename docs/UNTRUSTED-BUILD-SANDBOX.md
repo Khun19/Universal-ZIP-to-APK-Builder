@@ -354,3 +354,32 @@ checker enforces the same file-mode and control contract. This is intentionally
 stricter than merely checking that a helper file exists. The helper is not
 currently installed, so the production gate remains closed.
 
+### Adapter migration CI verification — run #789
+
+Workflow run `50615926970` verified exact PR head
+`9bbc02695a0b9d2434045d35bc0d18e8feeb06da`:
+
+- dependency installation: PASS;
+- workspace TypeScript project-reference typecheck: PASS;
+- M6 worker/security unit tests, structured-manifest tests and execution-path
+  regression tests: PASS;
+- sandbox capability audit artifact: `17361454692`, SHA-256
+  `fa85610b41b82b44fe4924ad9094cb419bda30d13a201b5b647b36704dcb7de9`;
+- workflow job: SUCCESS;
+- React Native integration build, APK/provenance gates and attestation job:
+  SKIPPED because the supervisor readiness output was false.
+
+The run's diagnostic report shows privileged namespace creation, privileged
+network namespace with no default route, behavioral cgroup CPU/memory/PID
+enforcement, `cgroup.kill`, bounded tmpfs and bounded loopback ext4 byte/inode
+quotas all available on that GitHub-hosted runner. In the same report,
+unprivileged namespace creation and delegated writable cgroup access are
+unavailable, and `trustedSupervisorInstalled=false`. The report explicitly
+sets `productionReady=false`.
+
+This confirms that the adapter migration and its CI tests pass; it does not
+confirm a production supervisor. The next gate is implementation and
+installation of the privileged helper, including a controlled registry proxy,
+on the actual Worker host. Do not interpret the CI job's overall SUCCESS as an
+APK build or Production Sandbox PASS.
+
