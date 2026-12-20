@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const productionExecutionFiles = [
+  'lib/worker.ts',
+  'lib/web-builder.ts',
+  'lib/capacitor-builder.ts',
+  'lib/react-native-scaffold.ts',
+  'lib/build-engine/src/index.ts',
+  'lib/template.ts',
+];
+
+test('all production build modules delegate subprocess execution to the sandbox adapter', () => {
+  for (const relative of productionExecutionFiles) {
+    const source = fs.readFileSync(path.join(root, relative), 'utf8');
+    assert.match(source, /sandbox-adapter\.ts/, relative + ' must import the sandbox adapter');
+    assert.doesNotMatch(source, /from ['"](?:node:)?child_process['"]|require\(['"]child_process['"]\)/, relative + ' must not import child_process directly');
+  }
+});
+
+test('the adapter launches only the fixed trusted supervisor path', () => {
+  const source = fs.readFileSync(path.join(root, 'lib/sandbox-adapter.ts'), 'utf8');
+  assert.match(source, /const SUPERVISOR_PATH = ['"]\/usr\/local\/libexec\/rz-sandbox-supervisor['"]/);
+  assert.match(source, /spawn\(SUPERVISOR_PATH, \['run', '--manifest-stdin'\]/);
+  assert.doesNotMatch(source, /exec\(|execSync\(|execFileSync\(/);
+});
+
+test('legacy Docker worker and image entrypoint fail closed without spawning commands', () => {
+  const worker = fs.readFileSync(path.join(root, 'worker/src/index.ts'), 'utf8');
+  const imageEntrypoint = fs.readFileSync(path.join(root, 'docker/android-builder/run-build.mjs'), 'utf8');
+  assert.match(worker, /RZ_SANDBOX_UNAVAILABLE/);
+  assert.doesNotMatch(worker, /child_process|spawn\(/);
+  assert.match(imageEntrypoint, /RZ_SANDBOX_UNAVAILABLE/);
+  assert.doesNotMatch(imageEntrypoint, /child_process|spawn\(/);
+});
