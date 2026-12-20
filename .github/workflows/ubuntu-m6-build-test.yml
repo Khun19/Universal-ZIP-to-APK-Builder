@@ -280,6 +280,8 @@ jobs:
 
       - name: Independently verify signed APK attestations
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh --version
