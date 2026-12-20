@@ -290,3 +290,59 @@ filesystem quota setup, network policy, UID drop, process-tree teardown and
 cleanup verification. A shell wrapper that merely launches the existing
 commands is not an acceptable adapter.
 
+### Structured execution contract and Adapter migration
+
+The production command contract is now defined in `lib/sandbox-adapter.ts`
+as schema version 1. Each request carries:
+
+- executable plus an argv array (the adapter does not interpolate command
+  strings into its own shell);
+- absolute working directory and declared workspace root, with the working
+  directory required to remain inside that root;
+- explicit environment map with credential/proxy-like variable names rejected;
+- bounded timeout and output bytes;
+- a named resource profile and either deny-network or dependency-proxy policy.
+
+The adapter launches only the fixed
+`/usr/local/libexec/rz-sandbox-supervisor` path, passes the JSON manifest on
+stdin, and never falls back to direct host execution. The helper must be a
+regular root-owned executable not writable by group/other. Missing or unsafe
+helper state returns `RZ_SANDBOX_UNAVAILABLE`. The current production
+admission function remains unconditionally fail-closed; the adapter is not
+authorized merely because this contract exists.
+
+The following build paths have been migrated to the Adapter:
+
+- `lib/worker.ts`: Worker command invocations use the Adapter wrapper; APK
+  entry inspection uses the in-process ZIP library instead of spawning
+  `unzip`.
+- `lib/web-builder.ts`, `lib/capacitor-builder.ts`,
+  `lib/react-native-scaffold.ts`, `lib/build-engine/src/index.ts`, and
+  `lib/template.ts`: command execution is delegated to the Adapter.
+- The host user's `~/.android/debug.keystore` is no longer read or modified;
+  Gradle's sandbox-scoped HOME is used for its standard debug keystore.
+
+The legacy BullMQ/Docker worker and Docker image build entrypoint were found
+to be additional command-execution paths outside the original Worker inventory.
+They are now explicitly disabled and return
+`RZ_SANDBOX_UNAVAILABLE` until a trusted supervisor owns their execution.
+This is an intentional fail-closed compatibility break, not a successful
+replacement build path. Docker is not treated as a required product dependency.
+
+**Remaining limitations:** the root-owned supervisor executable has not yet
+been implemented or installed. The current Worker wrapper still represents
+some multi-step framework operations as an explicit `/bin/sh -lc` argv payload;
+the shell runs only after the supervisor admits the request, but those
+operations should be converted to direct executable/argv calls where possible.
+The adapter's timeout-kill path reports cleanup as unverified if the supervisor
+does not return normally. Therefore no process-isolation, resource-quota,
+network-egress, process-cleanup or production-readiness gate is marked PASS.
+
+### Adapter migration verification boundary
+
+The source migration is not yet accepted until CI verifies typecheck, unit and
+cross-framework tests, and a static execution-path audit confirms that the
+only production child-process launch remaining is the fixed supervisor
+invocation inside `lib/sandbox-adapter.ts`. Test fixtures and trusted
+maintenance scripts are audited separately from production upload execution.
+
