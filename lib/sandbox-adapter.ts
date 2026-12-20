@@ -98,6 +98,12 @@ export function validateSandboxExecutionRequest(request: SandboxExecutionRequest
 }
 
 function assertSupervisorFile(): void {
+  for (const directory of ['/usr', '/usr/local', '/usr/local/libexec']) {
+    const parent = fs.lstatSync(directory);
+    if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== 0 || (parent.mode & 0o022) !== 0) {
+      throw new SandboxUnavailableError(`unsafe supervisor directory: ${directory}`);
+    }
+  }
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(SUPERVISOR_PATH);
