@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { runSandboxCommand } from './sandbox-adapter.ts';
+import { createUntrustedBuildEnvironment } from './build-environment.ts';
 
 interface WrapperMetadata {
   appName: string;
@@ -186,7 +187,7 @@ function deriveWrapperMetadata(
   };
 }
 
-export function injectAndroidWrapper(
+export async function injectAndroidWrapper(
   projectDir: string,
   webOutputDir?: string,
   appName: string = 'GeneratedApp',
@@ -226,60 +227,15 @@ export function injectAndroidWrapper(
 
     try {
       const { execFileSync } = require('child_process');
-      execFileSync('python', ['-c', `
-from PIL import Image
-from pathlib import Path
-import sys
-
-src = Path(sys.argv[1])
-root = Path(sys.argv[2])
-
-im = Image.open(src).convert("RGBA")
-im.thumbnail((432, 432), Image.Resampling.LANCZOS)
-
-canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-x = (512 - im.width) // 2
-y = (512 - im.height) // 2
-canvas.alpha_composite(im, (x, y))
-
-sizes = {
-    "mipmap-mdpi": 48,
-    "mipmap-hdpi": 72,
-    "mipmap-xhdpi": 96,
-    "mipmap-xxhdpi": 144,
-    "mipmap-xxxhdpi": 192,
-}
-
-for folder, size in sizes.items():
-    out = root / "res" / folder / "ic_launcher.png"
-    canvas.resize((size, size), Image.Resampling.LANCZOS).save(out, "PNG")
-
-fg = root / "res" / "drawable" / "ic_launcher_foreground.png"
-fg_canvas = Image.new("RGBA", (108, 108), (0, 0, 0, 0))
-fg_src = Image.open(src).convert("RGBA")
-
-px = fg_src.load()
-w, h = fg_src.size
-corners = [px[0,0], px[w-1,0], px[0,h-1], px[w-1,h-1]]
-bg = tuple(sum(c[i] for c in corners) // len(corners) for i in range(4))
-
-for y in range(h):
-    for x in range(w):
-        r,g,b,a = px[x,y]
-        distance = abs(r-bg[0]) + abs(g-bg[1]) + abs(b-bg[2])
-        if distance < 35 and not (r > 180 and g > 180 and b > 180):
-            px[x,y] = (r,g,b,0)
-
-bbox = fg_src.getchannel("A").getbbox()
-if bbox:
-    fg_src = fg_src.crop(bbox)
-    fg_src.thumbnail((82, 82), Image.Resampling.LANCZOS)
-    fg_x = (108 - fg_src.width) // 2
-    fg_y = (108 - fg_src.height) // 2
-    fg_canvas.alpha_composite(fg_src, (fg_x, fg_y))
-
-fg_canvas.save(fg, "PNG")
-`, sourceIcon, mainDir], { stdio: 'ignore' });
+      const environment = createUntrustedBuildEnvironment(process.env, projectDir);
+      await runSandboxCommand({
+        schemaVersion: 1, command: 'python',
+        args: ['-c', "\nfrom PIL import Image\nfrom pathlib import Path\nimport sys\n\nsrc = Path(sys.argv[1])\nroot = Path(sys.argv[2])\n\nim = Image.open(src).convert(\"RGBA\")\nim.thumbnail((432, 432), Image.Resampling.LANCZOS)\n\ncanvas = Image.new(\"RGBA\", (512, 512), (0, 0, 0, 0))\nx = (512 - im.width) // 2\ny = (512 - im.height) // 2\ncanvas.alpha_composite(im, (x, y))\n\nsizes = {\n    \"mipmap-mdpi\": 48,\n    \"mipmap-hdpi\": 72,\n    \"mipmap-xhdpi\": 96,\n    \"mipmap-xxhdpi\": 144,\n    \"mipmap-xxxhdpi\": 192,\n}\n\nfor folder, size in sizes.items():\n    out = root / \"res\" / folder / \"ic_launcher.png\"\n    canvas.resize((size, size), Image.Resampling.LANCZOS).save(out, \"PNG\")\n\nfg = root / \"res\" / \"drawable\" / \"ic_launcher_foreground.png\"\nfg_canvas = Image.new(\"RGBA\", (108, 108), (0, 0, 0, 0))\nfg_src = Image.open(src).convert(\"RGBA\")\n\npx = fg_src.load()\nw, h = fg_src.size\ncorners = [px[0,0], px[w-1,0], px[0,h-1], px[w-1,h-1]]\nbg = tuple(sum(c[i] for c in corners) // len(corners) for i in range(4))\n\nfor y in range(h):\n    for x in range(w):\n        r,g,b,a = px[x,y]\n        distance = abs(r-bg[0]) + abs(g-bg[1]) + abs(b-bg[2])\n        if distance < 35 and not (r > 180 and g > 180 and b > 180):\n            px[x,y] = (r,g,b,0)\n\nbbox = fg_src.getchannel(\"A\").getbbox()\nif bbox:\n    fg_src = fg_src.crop(bbox)\n    fg_src.thumbnail((82, 82), Image.Resampling.LANCZOS)\n    fg_x = (108 - fg_src.width) // 2\n    fg_y = (108 - fg_src.height) // 2\n    fg_canvas.alpha_composite(fg_src, (fg_x, fg_y))\n\nfg_canvas.save(fg, \"PNG\")\n", sourceIcon, mainDir],
+        cwd: path.resolve(projectDir), workspaceRoot: path.resolve(projectDir),
+        env: Object.fromEntries(Object.entries(environment).filter((entry) => typeof entry[1] === 'string')) as Record<string, string>,
+        timeoutMs: 60_000, maxOutputBytes: 1024 * 1024,
+        resourceProfile: 'metadata', networkPolicy: 'deny',
+      });
     } catch {
       // Keep the original project icon as fallback.
     }
@@ -298,19 +254,8 @@ fg_canvas.save(fg, "PNG")
     }
   }
 
-  const homeDir = process.env.HOME || '/data/data/com.termux/files/home';
-  const keystoreDir = path.join(homeDir, '.android');
-  const keystorePath = path.join(keystoreDir, 'debug.keystore');
-
-  if (!fs.existsSync(keystorePath)) {
-    fs.mkdirSync(keystoreDir, { recursive: true });
-    try {
-      console.log('Generating local debug.keystore...');
-      execSync(`keytool -genkey -v -keystore "${keystorePath}" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "C=US, O=Android, CN=Android Debug"`, { stdio: 'ignore' });
-    } catch (e) {
-      console.error("Failed to generate keystore:", e);
-    }
-  }
+  // Gradle creates its standard debug keystore under the sandbox-scoped HOME.
+  // Never read or mutate the host user's ~/.android keystore from an upload build.
 
   const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || '';
   if (!sdkPath) {
