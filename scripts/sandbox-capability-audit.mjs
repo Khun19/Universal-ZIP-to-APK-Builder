@@ -100,6 +100,24 @@ export function collectSandboxCapabilityReport() {
   const netnsDefaultDeny = linux
     ? commandProbe('unshare', ['--net', '--', 'sh', '-c', '! awk \'$2 == "00000000" { found=1 } END { exit found ? 1 : 0 }\' /proc/net/route'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
+  // GitHub-hosted runners commonly expose passwordless sudo. Probe that
+  // boundary separately: an unprivileged namespace failure must not be
+  // mistaken for proof that the runner's privileged helper path is unusable.
+  const privilegedNamespaces = linux
+    ? commandProbe('sudo', ['-n', 'unshare', '--user', '--map-root-user', '--mount', '--pid', '--fork', '--net', 'true'])
+    : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
+  const privilegedNetnsDefaultDeny = linux
+    ? commandProbe('sudo', ['-n', 'unshare', '--net', '--', 'sh', '-c', '! awk \'$2 == "00000000" { found=1 } END { exit found ? 1 : 0 }\' /proc/net/route'])
+    : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
+  const privilegedCgroupWrite = linux
+    ? commandProbe('sudo', ['-n', 'sh', '-c', 'test -w /sys/fs/cgroup'])
+    : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
+  // Test a real bounded filesystem in a private mount namespace. This is
+  // diagnostic only; tmpfs is RAM-backed and is acceptable as a build quota
+  // only when paired with a hard cgroup memory limit.
+  const boundedTmpfsQuota = linux
+    ? commandProbe('sudo', ['-n', 'unshare', '--mount', '--fork', 'sh', '-c', 'set -eu; d=$(mktemp -d); mount -t tmpfs -o size=1m,nr_inodes=16 tmpfs "$d"; trap "umount \\\"$d\\\"; rmdir \\\"$d\\\"" EXIT; dd if=/dev/zero of="$d/bytes" bs=1M count=2 status=none 2>/dev/null && exit 21 || :; i=0; while [ "$i" -lt 40 ]; do touch "$d/i$i" 2>/dev/null || break; i=$((i+1)); done; [ "$i" -lt 40 ]'])
+    : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   const supervisorPath = '/usr/local/libexec/rz-sandbox-supervisor';
   const supervisorInstalled = fs.existsSync(supervisorPath) && (() => {
     try { fs.accessSync(supervisorPath, fs.constants.X_OK); return true; } catch { return false; }
@@ -111,6 +129,11 @@ export function collectSandboxCapabilityReport() {
     networkNamespaceHasNoDefaultRoute: netnsDefaultDeny.available,
     cgroupV2ControllersPresent: requiredControllers.every((item) => controllers.includes(item)),
     delegatedWritableCgroupV2: cgroupDelegated,
+    cgroupLimitWriteReadback,
+    privilegedNamespaceCreation: privilegedNamespaces.available,
+    privilegedNetworkNamespaceHasNoDefaultRoute: privilegedNetnsDefaultDeny.available,
+    privilegedCgroupRootWritable: privilegedCgroupWrite.available,
+    boundedTmpfsByteAndInodeQuota: boundedTmpfsQuota.available,
     cgroupKillAvailable: cgroupKill,
     hardDiskQuotaMountCandidate: hardDiskQuotaCandidate,
     trustedSupervisorInstalled: supervisorInstalled,
@@ -120,7 +143,7 @@ export function collectSandboxCapabilityReport() {
     host: { platform: process.platform, release: os.release(), architecture: os.arch() },
     cgroup: { root: cgroupRoot, controllers, subtreeControl, writable: cgroupWritable, delegationCandidate: cgroupDelegationCandidate },
     rootFilesystem: mount,
-    probes: { namespaces: namespace, networkNamespace: netnsDefaultDeny },
+    probes: { namespaces: namespace, networkNamespace: netnsDefaultDeny, privilegedNamespaces, privilegedNetworkNamespace: privilegedNetnsDefaultDeny, privilegedCgroupWrite, boundedTmpfsQuota },
     controls,
     productionReady: false,
     productionReadyReason: 'Diagnostic probes are not a supervisor. Production admission remains fail-closed until a trusted executor enforces every required control and adversarial tests pass.',
