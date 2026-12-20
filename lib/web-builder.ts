@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
+import { createUntrustedBuildEnvironment } from './build-environment.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -153,13 +154,13 @@ export function findWebProjectRoot(projectPath: string): string {
 function getInstallArgs(manager: PackageManager, projectPath: string): string[] {
   switch (manager) {
     case 'pnpm':
-      return ['install', '--ignore-workspace', '--dangerously-allow-all-builds'];
+      return ['install', '--ignore-workspace', '--ignore-scripts'];
     case 'npm':
-      return fs.existsSync(path.join(projectPath, 'package-lock.json')) ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'];
+      return fs.existsSync(path.join(projectPath, 'package-lock.json')) ? ['ci', '--ignore-scripts', '--no-audit', '--no-fund'] : ['install', '--ignore-scripts', '--no-audit', '--no-fund'];
     case 'yarn':
-      return ['install', '--frozen-lockfile'];
+      return ['install', '--frozen-lockfile', '--ignore-scripts'];
     case 'bun':
-      return ['install'];
+      return ['install', '--ignore-scripts'];
   }
 }
 
@@ -246,7 +247,7 @@ export function verifyGeneratedWorkboxTerserPatch(projectPath: string): string {
 }
 
 export function getPwaWorkboxInstallArgs(): string[] {
-  return ['add', PWA_WORKBOX_PACKAGE, '--ignore-workspace', '--dangerously-allow-all-builds'];
+  return ['add', PWA_WORKBOX_PACKAGE, '--ignore-workspace', '--ignore-scripts'];
 }
 
 /**
@@ -259,7 +260,7 @@ export function getPwaLockfileStabilizeArgs(): string[] {
     'install',
     '--lockfile-only',
     '--ignore-workspace',
-    '--dangerously-allow-all-builds',
+    '--ignore-scripts',
     '--config.minimum-release-age=0',
   ];
 }
@@ -274,7 +275,7 @@ async function runCommand(command: string, args: string[], cwd: string, env?: No
     cwd,
     timeout: 10 * 60 * 1000,
     maxBuffer: 4 * 1024 * 1024,
-    env: { ...process.env, ...env },
+    env: createUntrustedBuildEnvironment(process.env, cwd, env),
   });
 
   return { stdout: String(result.stdout ?? ''), stderr: String(result.stderr ?? '') };
