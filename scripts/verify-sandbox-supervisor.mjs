@@ -26,8 +26,9 @@ try {
   const stat = fs.lstatSync(helper);
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('helper must be a regular non-symlink file');
   if (stat.uid !== 0) throw new Error('helper must be owned by root');
-  if ((stat.mode & 0o022) !== 0) throw new Error('helper must not be group/world writable');
-  if ((stat.mode & 0o111) === 0) throw new Error('helper is not executable');
+  if ((stat.mode & 0o4022) !== 0) throw new Error('helper must not be group/world writable and must not be setuid in an unsafe mode');
+  if ((stat.mode & 0o4000) === 0) throw new Error('helper must have the root setuid bit so the trusted worker can request privileged isolation');
+  if ((stat.mode & 0o111) === 0 || (stat.mode & 0o007) !== 0) throw new Error('helper must be executable and inaccessible to world users');
 
   const result = spawnSync(helper, ['self-test', '--json'], {
     encoding: 'utf8',
