@@ -196,8 +196,12 @@ The CI workflow now runs `scripts/sandbox-capability-audit.mjs` and uploads
 
 - whether user/mount/PID/network namespaces can be created unprivileged and through non-interactive sudo;
 - whether privileged network namespaces have no default route;
-- whether sudo can write the cgroup root;
-- whether a private mount namespace can enforce both tmpfs byte and inode limits (RAM-backed; requires cgroup memory limits);
+- whether sudo can create a child cgroup, write/read back CPU, memory and PID
+  limits, and expose cgroup.kill (a permission check alone is not accepted);
+- whether a private mount namespace can enforce both tmpfs byte and inode limits
+  (RAM-backed; requires cgroup memory limits);
+- whether a bounded loopback ext4 filesystem can enforce persistent byte and
+  inode exhaustion limits (finite backing image plus bounded inode count);
 - cgroup v2 controllers and whether a writable delegated subtree is available;
 - whether cgroup.kill is available for reliable teardown;
 - root filesystem type and whether project-quota mount options are present;
