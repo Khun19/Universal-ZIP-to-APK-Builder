@@ -104,14 +104,70 @@ function assertSupervisorFile(): void {
   } catch {
     throw new SandboxUnavailableError(`trusted supervisor is not installed at ${SUPERVISOR_PATH}`);
   }
-  if (stat.isSymbolicLink() || !stat.isFile() || stat.uid !== 0 || (stat.mode & 0o022) !== 0 || (stat.mode & 0o111) === 0) {
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.uid !== 0 || (stat.mode & 0o4022) !== 0 || (stat.mode & 0o4000) === 0 || (stat.mode & 0o111) === 0 || (stat.mode & 0o007) !== 0) {
     throw new SandboxUnavailableError('trusted supervisor ownership, file type, permissions or executable mode are invalid');
+  }
+}
+
+async function verifySupervisorSelfTest(): Promise<void> {
+  assertSupervisorFile();
+  const result = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(SUPERVISOR_PATH, ['self-test', '--json'], {
+      cwd: '/',
+      env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    let bytes = 0;
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new SandboxUnavailableError('trusted supervisor self-test timed out'));
+    }, 15_000);
+    const collect = (target: 'stdout' | 'stderr', chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > 64 * 1024) {
+        child.kill('SIGKILL');
+        clearTimeout(timer);
+        reject(new SandboxUnavailableError('trusted supervisor self-test output exceeded its limit'));
+        return;
+      }
+      if (target === 'stdout') stdout += chunk.toString('utf8');
+      else stderr += chunk.toString('utf8');
+    };
+    child.stdout.on('data', chunk => collect('stdout', chunk));
+    child.stderr.on('data', chunk => collect('stderr', chunk));
+    child.on('error', error => {
+      clearTimeout(timer);
+      reject(new SandboxUnavailableError(`cannot execute supervisor self-test: ${error.message}`));
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code === 0) resolve({ stdout, stderr });
+      else reject(new SandboxUnavailableError(`trusted supervisor self-test failed (exit ${String(code)}): ${stderr.slice(-2000)}`));
+    });
+  });
+
+  let report: any;
+  try { report = JSON.parse(result.stdout); }
+  catch { throw new SandboxUnavailableError('trusted supervisor self-test did not return valid JSON'); }
+  const controls = [
+    'namespaceIsolation',
+    'cgroupCpuMemoryPidLimits',
+    'hardDiskQuota',
+    'defaultDenyEgress',
+    'processTreeCleanup',
+    'hostCredentialIsolation',
+  ];
+  if (report?.schemaVersion !== 1 || typeof report.supervisorVersion !== 'string' ||
+      controls.some(control => report.controls?.[control] !== true)) {
+    throw new SandboxUnavailableError('trusted supervisor self-test did not prove every required control');
   }
 }
 
 export async function runSandboxCommand(request: SandboxExecutionRequest): Promise<SandboxExecutionResult> {
   validateSandboxExecutionRequest(request);
-  assertSupervisorFile();
+  await verifySupervisorSelfTest();
   const manifest = Buffer.from(JSON.stringify(request), 'utf8');
   if (manifest.length > MAX_MANIFEST_BYTES) throw new TypeError('Sandbox execution manifest exceeds the size limit.');
 
