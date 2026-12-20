@@ -8,6 +8,7 @@ test('sandbox capability audit is diagnostic and never authorizes production exe
   assert.match(report.productionReadyReason, /remains fail-closed/i);
   assert.equal(typeof report.controls.userMountPidNetworkNamespaces, 'boolean');
   assert.equal(typeof report.controls.delegatedWritableCgroupV2, 'boolean');
+  assert.equal(typeof report.controls.cgroupLimitWriteReadback, 'boolean');
   assert.equal(typeof report.controls.hardDiskQuotaMountCandidate, 'boolean');
   assert.equal(typeof report.controls.trustedSupervisorInstalled, 'boolean');
 });
