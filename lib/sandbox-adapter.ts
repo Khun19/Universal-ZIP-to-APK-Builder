@@ -156,6 +156,7 @@ async function verifySupervisorSelfTest(): Promise<void> {
     'cgroupCpuMemoryPidLimits',
     'hardDiskQuota',
     'defaultDenyEgress',
+    'controlledRegistryProxy',
     'processTreeCleanup',
     'hostCredentialIsolation',
   ];
