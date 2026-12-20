@@ -20,6 +20,60 @@ import * as os from 'os';
 import { exec } from 'node:child_process';
 
 
+
+test('Build subprocess environment strips credentials and isolates user caches', () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'rz-build-env-test-'));
+  try {
+    const env = createUntrustedBuildEnvironment({
+      PATH: '/usr/bin',
+      JAVA_HOME: '/opt/jdk',
+      ANDROID_HOME: '/opt/android-sdk',
+      GITHUB_TOKEN: 'canary-github-token',
+      GH_TOKEN: 'canary-gh-token',
+      AWS_SECRET_ACCESS_KEY: 'canary-aws-secret',
+      GOOGLE_APPLICATION_CREDENTIALS: '/host/credentials.json',
+      HTTP_PROXY: 'http://user:password@proxy.invalid:8080',
+      CUSTOM_HOST_SECRET: 'canary-custom-secret',
+    }, projectPath, {
+      JAVA_HOME: '/opt/jdk-17',
+      EXTRA_TOKEN: 'must-not-survive',
+    });
+
+    assert.strictEqual(env.PATH, '/usr/bin');
+    assert.strictEqual(env.JAVA_HOME, '/opt/jdk-17');
+    assert.strictEqual(env.ANDROID_HOME, '/opt/android-sdk');
+    assert.strictEqual(env.GITHUB_TOKEN, undefined);
+    assert.strictEqual(env.GH_TOKEN, undefined);
+    assert.strictEqual(env.AWS_SECRET_ACCESS_KEY, undefined);
+    assert.strictEqual(env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
+    assert.strictEqual(env.HTTP_PROXY, undefined);
+    assert.strictEqual(env.CUSTOM_HOST_SECRET, undefined);
+    assert.strictEqual(env.EXTRA_TOKEN, undefined);
+    assert.ok(env.HOME?.startsWith(projectPath));
+    assert.ok(env.GRADLE_USER_HOME?.startsWith(projectPath));
+    assert.ok(env.TMPDIR?.startsWith(projectPath));
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
+
+test('Build environment refuses a symlinked runtime directory', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'rz-build-env-symlink-'));
+  const projectPath = path.join(parent, 'project');
+  const outside = path.join(parent, 'outside');
+  fs.mkdirSync(projectPath);
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(projectPath, '.rz-build-runtime'));
+  try {
+    assert.throws(
+      () => createUntrustedBuildEnvironment({ PATH: '/usr/bin' }, projectPath),
+      /Unsafe build runtime directory/,
+    );
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test('Uses the pnpm workspace root and hoisted linker for React Native installs', () => {
   const fixturePath = path.resolve('./tests/fixtures/react-native-project');
   const workspaceRoot = findPnpmWorkspaceRoot(fixturePath);
