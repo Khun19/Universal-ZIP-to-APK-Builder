@@ -5,6 +5,11 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
-  "dependencies": { "@workspace/shared": "workspace:*" },
-  "devDependencies": { "@types/node": "catalog:" }
+  "dependencies": {
+    "@workspace/shared": "workspace:*",
+    "@workspace/sandbox": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
 }
