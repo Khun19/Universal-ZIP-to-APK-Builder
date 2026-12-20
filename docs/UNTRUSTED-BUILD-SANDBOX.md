@@ -383,3 +383,46 @@ installation of the privileged helper, including a controlled registry proxy,
 on the actual Worker host. Do not interpret the CI job's overall SUCCESS as an
 APK build or Production Sandbox PASS.
 
+
+
+### Latest exact-head capability evidence — CI #793
+
+Workflow run `50697237390` (run #793), exact source/workflow head
+`e8f1b121490bcf9ddb88f1dd6314344d87e80129`, produced artifact
+`17394772711` (`rz-sandbox-capability-audit`, SHA-256
+`7d6dcf2106267a4b218ccfccf13e9472582848913bc13570c4e8013653e369c3`).
+The runner reported Ubuntu 24.04.5, kernel
+`7.0.0-1020-azure`, x86_64, and an ext4 root filesystem.
+
+Observed diagnostic results:
+
+- Unprivileged user/mount/PID namespace creation: FAIL
+  (`uid_map: Operation not permitted`).
+- Unprivileged network namespace creation: FAIL
+  (`Operation not permitted`).
+- Privileged namespace and network namespace creation: PASS.
+- Privileged network namespace had no default route: PASS.
+- cgroup v2 controllers were present, but the normal job user had no writable
+  delegated subtree and no write/readback enforcement.
+- Privileged behavioral cgroup CPU throttling, memory OOM, PID limit and
+  process-tree termination: PASS.
+- Bounded tmpfs byte/inode quota: PASS.
+- Bounded loopback ext4 byte/inode quota: PASS.
+- Project hard-disk-quota mount candidate: FAIL.
+- Trusted supervisor installed at the fixed path: FAIL
+  (`/usr/local/libexec` did not exist).
+- `productionReady`: false.
+
+The successful privileged probes demonstrate capabilities available to the
+privileged diagnostic path on this particular GitHub-hosted runner. They do
+not prove that the normal build process can create or control these resources,
+that the production Worker host has equivalent privileges, or that uploaded
+builds are isolated. In particular, no trusted supervisor owns command
+execution, resource placement, network policy, filesystem setup and teardown.
+The M6 production admission gate therefore correctly remains closed.
+
+The exact-head validation results were workspace typecheck PASS, security and
+worker tests 40/40 PASS, and provenance tests 8/8 PASS. The production
+readiness enforcement step failed as expected and the dependent attestation
+job was skipped. No APK was produced by this run. Workflow:
+https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/50697237390
