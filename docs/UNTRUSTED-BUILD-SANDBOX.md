@@ -80,3 +80,52 @@ host kernel/filesystem and do not enforce network or hard resource quotas.
 The upload security gate remains **BLOCKED** until every remaining gate has an
 implementation and adversarial test evidence. Do not claim complete isolation
 from lifecycle-script denial or environment sanitization alone.
+
+## Approved no-cost interim execution target — GitHub-hosted runner
+
+The project has no external cloud account or self-hosted Linux host available.
+Use GitHub-hosted ephemeral Ubuntu runners as the interim CI execution target;
+do not provision a paid cloud resource and do not require the user to create an
+OCI/AWS/GCP account for this milestone.
+
+This is a constrained CI execution environment, not a complete hostile-code
+sandbox. GitHub-hosted runner disposal reduces persistence between jobs, but
+does not provide this project with a configurable default-deny egress firewall,
+a policy-enforcing registry proxy, or operator-defined hard CPU/RAM/disk/inode/
+PID quotas. The runner's published resource limits and GitHub platform controls
+must not be represented as per-build sandbox enforcement.
+
+### Interim controls to enforce and test
+
+- Use GitHub-hosted Ubuntu runners only; do not fall back to a self-hosted
+  runner implicitly.
+- Set a finite job timeout and fail closed when it is exceeded.
+- Disable checkout credential persistence and do not pass repository,
+  cloud, signing or proxy credentials to build subprocesses.
+- Keep the build job's GITHUB_TOKEN permissions to the minimum required.
+  Attestation/OIDC write permissions must be isolated from untrusted build
+  execution in a separate trusted job before this can be considered hardened.
+- Preserve lifecycle-script denial and the sanitized subprocess environment.
+- Terminate the complete build process tree on cancellation/timeout and verify
+  cleanup; a shell timeout alone is not proof of process-tree cleanup.
+- Treat generated artifacts as untrusted until an independent trusted job
+  validates them.
+
+### Explicitly unavailable in this interim mode
+
+| Control | Interim status |
+|---|---|
+| Disposable GitHub-hosted job runner | Platform-provided; job-level ephemeral boundary only |
+| Project-controlled default-deny egress | NOT_AVAILABLE |
+| Controlled registry/dependency proxy | NOT_AVAILABLE |
+| Operator-defined hard CPU/RAM/disk/inode/PID quotas | NOT_AVAILABLE |
+| Verified process-tree teardown | NOT_VERIFIED until regression evidence exists |
+| Full VM/microVM isolation per uploaded build | NOT_IMPLEMENTED |
+
+### Acceptance rule
+
+The GitHub-hosted runner is an interim cost-free execution target only. It does
+not close the process-isolation, network-egress or hard-resource-quota gates.
+Keep the upload security milestone **BLOCKED** until the missing controls are
+implemented and adversarial regression evidence passes. Never label the
+interim runner arrangement as complete sandbox isolation.
