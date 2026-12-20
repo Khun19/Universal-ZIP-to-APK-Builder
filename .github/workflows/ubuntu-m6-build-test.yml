@@ -110,7 +110,7 @@ jobs:
 
       - name: Run M6 security and worker unit tests
         run: |
-          pnpm exec tsx --test tests/worker.test.ts
+          pnpm exec tsx --test tests/worker.test.ts tests/build-environment-security.test.ts
           pnpm exec tsx --test tests/apk-identity-gate.test.ts
 
       - name: Run M6 React Native pipeline test
