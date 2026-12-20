@@ -121,8 +121,9 @@ export function collectSandboxCapabilityReport() {
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   // A permission check is insufficient: create a real child cgroup, write/read
   // all three controller limits, and verify cgroup.kill before cleanup.
+  const cgroupProbeScript = fileURLToPath(new URL('./sandbox-cgroup-enforcement-probe.py', import.meta.url));
   const privilegedCgroupLimitEnforcement = linux
-    ? commandProbe('sudo', ['-n', 'sh', '-c', 'set -eu; d=/sys/fs/cgroup/rz-sandbox-probe-$(date +%s%N); mkdir "$d"; trap \'rmdir "$d" 2>/dev/null || true\' EXIT; printf "10000 100000" > "$d/cpu.max"; printf "16777216" > "$d/memory.max"; printf "16" > "$d/pids.max"; test "$(cat "$d/cpu.max")" = "10000 100000"; test "$(cat "$d/memory.max")" = "16777216"; test "$(cat "$d/pids.max")" = "16"; test -e "$d/cgroup.kill"'])
+    ? commandProbe('sudo', ['-n', 'python3', cgroupProbeScript], 20000)
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   // Test a real bounded filesystem in a private mount namespace. This is
   // diagnostic only; tmpfs is RAM-backed and is acceptable as a build quota
