@@ -13,6 +13,7 @@ const required = [
   'cgroupCpuMemoryPidLimits',
   'hardDiskQuota',
   'defaultDenyEgress',
+  'controlledRegistryProxy',
   'processTreeCleanup',
   'hostCredentialIsolation',
 ];
