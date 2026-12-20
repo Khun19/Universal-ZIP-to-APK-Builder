@@ -160,9 +160,10 @@ interim runner arrangement as complete sandbox isolation.
 
 ## Production Worker sandbox admission gate (fail-closed)
 
-The production Worker now calls `assertProductionSandboxAvailable()` before
-executing any build strategy. The adapter deliberately rejects every
-production build while no verified OS sandbox supervisor is integrated.
+Both production upload entrypoints (`lib/server.ts` and `lib/server-http.ts`)
+call `assertProductionSandboxAvailable()` before invoking the Worker. The
+adapter deliberately rejects production upload builds while no verified OS
+sandbox supervisor is integrated.
 There is no environment-variable or uploaded-project override.
 
 This is a protective admission gate, **not a completed sandbox**. It prevents
@@ -182,6 +183,7 @@ ephemerality does not satisfy these controls. The adapter must not be changed
 to admit builds merely because a helper binary exists; the helper must own
 all untrusted command execution and pass adversarial regression tests.
 
-**Current production behavior:** build requests are rejected with
+**Current production behavior:** uploaded build requests through the production
+server entrypoints are rejected with
 `RZ_SANDBOX_UNAVAILABLE`. This intentionally blocks production builds until
 the enforcement implementation and acceptance tests are complete.
