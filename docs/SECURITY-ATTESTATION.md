@@ -44,9 +44,11 @@ A local checksum match alone is not a substitute for these checks.
 
 Uploaded ZIP projects and dependency manifests are untrusted input. The worker
 currently denies package lifecycle scripts by default for npm, pnpm, Yarn and
-Bun installs. It also constructs a minimal subprocess environment for the
-React Native dependency install, Expo prebuild, React Native scaffold CLI,
-Flutter build and Gradle build paths. The environment allowlist excludes
+Bun installs. It also constructs a minimal subprocess environment through the shared
+build-environment helper for React Native dependency install, Expo prebuild,
+React Native scaffold and JS bundle, Flutter, Gradle, Web/PWA and Capacitor
+build paths. Web/PWA dependency and Workbox helper installs also use the
+lifecycle-script default-deny flag. The environment allowlist excludes
 GitHub/cloud credentials, arbitrary host variables and proxy credentials, and
 places HOME and tool caches under a per-project runtime directory.
 
