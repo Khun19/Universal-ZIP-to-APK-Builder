@@ -1,5 +1,4 @@
-import { runSandboxCommand } from "../../sandbox-adapter.ts";
-import { createUntrustedBuildEnvironment } from "../../build-environment.ts";
+import { runSandboxCommand, createUntrustedBuildEnvironment } from "@workspace/sandbox";
 import type { ProjectAnalysis } from "@workspace/shared";
 export interface BuildRequest { workspace: string; analysis: ProjectAnalysis; onLog: (line: string) => void; timeoutMs?: number; }
 export function commandFor(analysis: ProjectAnalysis): { command: string; args: string[] } {
