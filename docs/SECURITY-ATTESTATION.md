@@ -40,36 +40,65 @@ A release/device-acceptance verifier must independently check:
 
 A local checksum match alone is not a substitute for these checks.
 
-## Untrusted upload build boundary — unresolved blocker
+## Untrusted upload build boundary
 
-Uploaded ZIP projects and their dependency manifests are untrusted input. The
-current `lib/worker.ts` install-plan paths include pnpm commands with
-`--dangerously-allow-all-builds`. This allows dependency lifecycle/build scripts
-to execute and must not be described as hardened merely because lockfiles are
-frozen or workspace discovery is constrained.
+Uploaded ZIP projects and dependency manifests are untrusted input. The worker
+currently denies package lifecycle scripts by default for npm, pnpm, Yarn and
+Bun installs. It also constructs a minimal subprocess environment through the shared
+build-environment helper for React Native dependency install, Expo prebuild,
+React Native scaffold and JS bundle, Flutter, Gradle, Web/PWA and Capacitor
+build paths. Web/PWA dependency and Workbox helper installs also use the
+lifecycle-script default-deny flag. The environment allowlist excludes
+GitHub/cloud credentials, arbitrary host variables and proxy credentials, and
+places HOME and tool caches under a per-project runtime directory.
 
-Before enabling general user-upload builds in a privileged or persistent worker,
-the implementation must demonstrate all of the following:
+These controls are defense-in-depth, not a complete sandbox. A child process
+launched by the persistent worker still shares the worker's host kernel, user
+identity and filesystem permissions. The current implementation does not yet
+enforce a separate process namespace/container/VM, network egress policy, or
+hard CPU/memory/disk/PID quotas. A wall-clock command timeout is not a
+substitute for those limits.
 
-- Build runs in a disposable, isolated environment with no host credentials.
-- No GitHub token, signing identity, deployment secret, or privileged environment
-  variable is passed into the untrusted build process.
-- Dependency lifecycle scripts are denied by default and only explicitly
-  reviewed/allowlisted scripts can run where technically required.
-- Network egress is denied by default or restricted to documented dependency
-  registries and required build endpoints.
-- CPU, memory, disk, process count, and wall-clock limits are enforced.
-- The upload is extracted with path traversal, symlink, archive-bomb, and
-  oversized-file protections.
-- Build outputs are copied out only after validation; the untrusted process
-  cannot modify provenance or signing metadata after the trusted step begins.
-- Regression tests prove that a malicious lifecycle script cannot read secrets,
-  access the host workspace, or exfiltrate data.
+Before general uploaded-project builds are treated as isolated, the production
+execution path must use a disposable per-build isolation boundary (prefer an
+ephemeral VM/microVM or a separately provisioned unprivileged sandbox service;
+do not require Docker as a product dependency). The sandbox contract must:
 
-Do not weaken these controls to make a fixture pass. React Native/Expo and other
-framework-specific native build requirements must be tested against an explicit
-allowlist in a disposable runner.
+- Run uploaded project commands under a dedicated unprivileged identity with
+  no access to the builder host filesystem, sockets, credentials or other jobs.
+- Mount only the extracted project, required read-only toolchains and a bounded
+  writable output/cache area. Destroy the environment after each build.
+- Pass only an explicit non-secret environment allowlist. The trusted controller
+  must retain all signing, attestation and deployment identities outside it.
+- Deny network egress by default. If dependency/build downloads are required,
+  route them through a policy-enforcing proxy with documented registry/domain
+  allowlists; never expose proxy credentials to the build process.
+- Enforce CPU time, memory, disk/inode, PID/process-count and wall-clock limits
+  at the VM/hypervisor or kernel/cgroup boundary. Kill the entire process tree
+  when any limit is exceeded.
+- Copy outputs to a trusted controller only after the sandbox is stopped; validate
+  APK structure and digest there, then create provenance and sign/attest outside
+  the untrusted environment.
 
+A local child-process wrapper, a working-directory boundary, environment
+sanitization, ulimit alone, or --ignore-scripts alone must never be described
+as equivalent to this sandbox contract. Framework-specific network requirements
+must be tested against explicit egress policy fixtures.
+
+### Current implementation status
+
+| Control | Current evidence | Status |
+|---|---|---|
+| Lifecycle script denial | npm/pnpm/Yarn/Bun install commands use --ignore-scripts; malicious marker regression test | Implemented; CI verification required |
+| Secret minimization | createUntrustedBuildEnvironment; canary-secret and symlink-path tests | Implemented in covered build subprocess paths; CI verification required |
+| Process isolation | No per-build VM/kernel sandbox integration | Not implemented |
+| Network egress | No enforcing proxy/firewall policy in worker execution path | Not implemented |
+| Resource quotas | Command wall-clock timeout exists; no hard CPU/RAM/disk/PID enforcement | Partial |
+| Trusted signing boundary | Attestation occurs in CI after build output creation; production controller boundary still needs proof | Partial |
+
+Do not mark the upload security gate PASS until the process, network and resource
+controls have enforceable implementations and adversarial regression evidence.
+M6 remains blocked while any required gate is pending.
 ## Acceptance gate
 
 | Gate | Required evidence |

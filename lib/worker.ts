@@ -9,6 +9,7 @@ import { injectAndroidWrapper } from './template.ts';
 import { buildWebProject, findWebProjectRoot } from './web-builder.ts';
 import { syncCapacitorAndroid } from './capacitor-builder.ts';
 import { parseBuildTimeoutMs } from '@workspace/shared';
+import { createUntrustedBuildEnvironment } from './build-environment.ts';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -199,14 +200,14 @@ export function nodeInstallCommand(projectPath: string): NodeInstallPlan {
     const hasPnpmWorkspace = fs.existsSync(path.join(workspaceRoot, 'pnpm-workspace.yaml'));
     if (hasPnpmWorkspace && fs.existsSync(path.join(workspaceRoot, 'pnpm-lock.yaml'))) {
       return {
-        command: 'pnpm install --config.node-linker=hoisted --frozen-lockfile --dangerously-allow-all-builds',
+        command: 'pnpm install --config.node-linker=hoisted --frozen-lockfile --ignore-scripts',
         cwd: workspaceRoot,
       };
     }
     if (workspacePackage?.workspaces && workspaceLock) {
-      if (workspaceLock === 'package-lock.json') return { command: 'npm ci --no-audit --no-fund', cwd: workspaceRoot };
-      if (workspaceLock === 'yarn.lock') return { command: 'yarn install --frozen-lockfile', cwd: workspaceRoot };
-      return { command: 'pnpm install --config.node-linker=hoisted --frozen-lockfile --dangerously-allow-all-builds', cwd: workspaceRoot };
+      if (workspaceLock === 'package-lock.json') return { command: 'npm ci --ignore-scripts --no-audit --no-fund', cwd: workspaceRoot };
+      if (workspaceLock === 'yarn.lock') return { command: 'yarn install --frozen-lockfile --ignore-scripts', cwd: workspaceRoot };
+      return { command: 'pnpm install --config.node-linker=hoisted --frozen-lockfile --ignore-scripts', cwd: workspaceRoot };
     }
     // A nested app may live in a monorepo, but without a compatible root lock
     // and workspace declaration we must not silently install from the app root.
@@ -228,18 +229,18 @@ export function nodeInstallCommand(projectPath: string): NodeInstallPlan {
       // itself declares one at its validated root.
       const ignoreParentWorkspace = workspaceRoot !== resolvedProjectPath;
       return {
-        command: 'pnpm install --config.node-linker=hoisted --frozen-lockfile --dangerously-allow-all-builds' +
+        command: 'pnpm install --config.node-linker=hoisted --frozen-lockfile --ignore-scripts' +
           (ignoreParentWorkspace ? ' --ignore-workspace' : ''),
         cwd: resolvedProjectPath,
       };
     }
     if (fs.existsSync(path.join(resolvedProjectPath, 'yarn.lock'))) {
-      return { command: 'yarn install --frozen-lockfile', cwd: resolvedProjectPath };
+      return { command: 'yarn install --frozen-lockfile --ignore-scripts', cwd: resolvedProjectPath };
     }
     if (fs.existsSync(path.join(resolvedProjectPath, 'bun.lockb')) || fs.existsSync(path.join(resolvedProjectPath, 'bun.lock'))) {
-      return { command: 'bun install', cwd: resolvedProjectPath };
+      return { command: 'bun install --ignore-scripts', cwd: resolvedProjectPath };
     }
-    return { command: 'npm install --no-audit --no-fund', cwd: resolvedProjectPath };
+    return { command: 'npm install --ignore-scripts --no-audit --no-fund', cwd: resolvedProjectPath };
   }
   const workspaceLockfile = workspaceRoot
     ? path.join(workspaceRoot, 'pnpm-lock.yaml')
@@ -251,27 +252,27 @@ export function nodeInstallCommand(projectPath: string): NodeInstallPlan {
   if (workspaceRoot && workspaceLockfile && fs.existsSync(workspaceLockfile)) {
     return {
       command:
-        'pnpm install --config.node-linker=hoisted --frozen-lockfile --dangerously-allow-all-builds',
+        'pnpm install --config.node-linker=hoisted --frozen-lockfile --ignore-scripts',
       cwd: workspaceRoot,
     };
   }
 
   if (fs.existsSync(path.join(projectPath, 'pnpm-lock.yaml'))) {
     return {
-      command: 'pnpm install --config.node-linker=hoisted --frozen-lockfile --dangerously-allow-all-builds',
+      command: 'pnpm install --config.node-linker=hoisted --frozen-lockfile --ignore-scripts',
       cwd: projectPath,
     };
   }
 
   if (fs.existsSync(path.join(projectPath, 'yarn.lock'))) {
-    return { command: 'yarn install --frozen-lockfile', cwd: projectPath };
+    return { command: 'yarn install --frozen-lockfile --ignore-scripts', cwd: projectPath };
   }
 
   if (fs.existsSync(path.join(projectPath, 'bun.lockb')) || fs.existsSync(path.join(projectPath, 'bun.lock'))) {
-    return { command: 'bun install', cwd: projectPath };
+    return { command: 'bun install --ignore-scripts', cwd: projectPath };
   }
 
-  return { command: 'npm install --no-audit --no-fund', cwd: projectPath };
+  return { command: 'npm install --ignore-scripts --no-audit --no-fund', cwd: projectPath };
 }
 
 function isAndroidProject(directory: string): boolean {
@@ -871,13 +872,13 @@ function getGradleEnvironment(androidProjectPath: string): NodeJS.ProcessEnv {
     findJavaHome(requiredVersion) ??
     (requiredVersion === 21 ? findJavaHome(17) : undefined);
 
-  if (!selectedHome) return process.env;
-
-  return {
-    ...process.env,
-    JAVA_HOME: selectedHome,
-    PATH: `${path.join(selectedHome, 'bin')}${path.delimiter}${process.env.PATH || ''}`,
-  };
+  const sourcePath = process.env.PATH || '';
+  return createUntrustedBuildEnvironment(process.env, androidProjectPath, {
+    ...(selectedHome ? { JAVA_HOME: selectedHome } : {}),
+    PATH: selectedHome
+      ? `${path.join(selectedHome, 'bin')}${path.delimiter}${sourcePath}`
+      : sourcePath,
+  });
 }
 export function isGradleJavaCompatibilityFailure(error: unknown): boolean {
   const text = commandErrorText(error);
@@ -1090,7 +1091,7 @@ export async function executeBuildJob(
         const installResult = await execAsync(installPlan.command, {
           cwd: installPlan.cwd,
           timeout: BUILD_TIMEOUT_MS,
-          env: process.env,
+          env: createUntrustedBuildEnvironment(process.env, projectPath),
         });
         if (installResult.stdout) logs.push(`[Dependency stdout]: ${installResult.stdout.slice(-4000)}`);
         if (installResult.stderr) logs.push(`[Dependency stderr]: ${installResult.stderr.slice(-2000)}`);
@@ -1107,7 +1108,7 @@ export async function executeBuildJob(
           const prebuild = await execAsync('npx expo prebuild --platform android --no-install --non-interactive', {
             cwd: projectPath,
             timeout: BUILD_TIMEOUT_MS,
-            env: process.env,
+            env: createUntrustedBuildEnvironment(process.env, projectPath),
           });
           if (prebuild.stdout) logs.push(`[Expo prebuild stdout]: ${prebuild.stdout.slice(-4000)}`);
           if (prebuild.stderr) logs.push(`[Expo prebuild stderr]: ${prebuild.stderr.slice(-2000)}`);
@@ -1124,6 +1125,7 @@ export async function executeBuildJob(
           const generated = await generateReactNativeAndroidScaffold(
             projectPath,
             dependencies['react-native'],
+            createUntrustedBuildEnvironment(process.env, projectPath),
           );
           logs.push(`Generated Android platform with React Native ${generated.reactNativeVersion} / Community CLI ${generated.cliVersion} at ${generated.androidPath}.`);
         } catch (scaffoldError: any) {
@@ -1367,7 +1369,7 @@ export async function executeBuildJob(
     const gradleEnvironment =
       strategy.strategyName === 'react-native' || gradleCommand === 'bash ./gradlew'
         ? getGradleEnvironment(androidProjectPath)
-        : process.env;
+        : createUntrustedBuildEnvironment(process.env, androidProjectPath);
     if (gradleEnvironment.JAVA_HOME !== process.env.JAVA_HOME) {
       logs.push(`Using Gradle Java runtime: ${gradleEnvironment.JAVA_HOME}`);
     }
@@ -1423,6 +1425,7 @@ export async function executeBuildJob(
         const fallbackResult = await execAsync(fallbackCommand, {
           cwd: androidProjectPath,
           timeout: BUILD_TIMEOUT_MS,
+          env: gradleEnvironment,
         });
         if (fallbackResult.stdout) {
           logs.push(`[Fallback Gradle Output]: ${String(fallbackResult.stdout).slice(-2000)}`);

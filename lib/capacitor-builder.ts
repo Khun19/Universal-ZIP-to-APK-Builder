@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { createUntrustedBuildEnvironment } from './build-environment.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -75,6 +76,7 @@ export async function syncCapacitorAndroid(
   const logs: string[] = [];
   const androidProjectPath = path.join(projectPath, 'android');
   const manager = detectPackageManager(projectPath);
+  const buildEnvironment = createUntrustedBuildEnvironment(process.env, projectPath);
 
   if (!isCompleteAndroidProject(androidProjectPath)) {
     if (fs.existsSync(androidProjectPath)) {
@@ -92,6 +94,7 @@ export async function syncCapacitorAndroid(
       cwd: projectPath,
       timeout: 10 * 60 * 1000,
       maxBuffer: 4 * 1024 * 1024,
+      env: buildEnvironment,
     });
 
     if (addResult.stdout) logs.push(`[Capacitor add]: ${String(addResult.stdout)}`);
@@ -110,6 +113,7 @@ export async function syncCapacitorAndroid(
     cwd: projectPath,
     timeout: 10 * 60 * 1000,
     maxBuffer: 4 * 1024 * 1024,
+    env: buildEnvironment,
   });
 
   if (syncResult.stdout) logs.push(`[Capacitor sync]: ${String(syncResult.stdout)}`);

@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { createUntrustedBuildEnvironment } from './build-environment.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -96,6 +97,7 @@ export function resolveReactNativeEntryFile(projectPath: string): string {
 export async function generateReactNativeAndroidScaffold(
   projectPath: string,
   declaredReactNativeVersion: unknown,
+  environment: NodeJS.ProcessEnv = createUntrustedBuildEnvironment(process.env, projectPath),
 ): Promise<ReactNativeScaffoldResult> {
   const projectRoot = path.resolve(projectPath);
   const androidPath = path.join(projectRoot, 'android');
@@ -133,7 +135,7 @@ export async function generateReactNativeAndroidScaffold(
         '--skip-install',
         '--skip-git-init',
       ],
-      { cwd: tempRoot, timeout: Number(process.env.BUILD_TIMEOUT_MS) || 30 * 60 * 1000, maxBuffer: 8 * 1024 * 1024 },
+      { cwd: tempRoot, timeout: Number(environment.BUILD_TIMEOUT_MS) || 30 * 60 * 1000, maxBuffer: 8 * 1024 * 1024, env: environment },
     );
 
     const required = [
@@ -234,8 +236,9 @@ export async function generateReactNativeAndroidScaffold(
       ],
       {
         cwd: projectRoot,
-        timeout: Number(process.env.BUILD_TIMEOUT_MS) || 30 * 60 * 1000,
+        timeout: Number(environment.BUILD_TIMEOUT_MS) || 30 * 60 * 1000,
         maxBuffer: 8 * 1024 * 1024,
+        env: environment,
       },
     );
     if (!fs.existsSync(jsBundlePath) || fs.statSync(jsBundlePath).size === 0) {

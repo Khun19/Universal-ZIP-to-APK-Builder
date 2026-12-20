@@ -1,4 +1,5 @@
 import { ensureReactNativeHermesCommand } from '../lib/worker.ts';
+import { createUntrustedBuildEnvironment } from '../lib/build-environment.ts';
 import { test } from 'node:test';
 import assert from 'node:assert';
 import {
@@ -20,6 +21,60 @@ import * as os from 'os';
 import { exec } from 'node:child_process';
 
 
+
+test('Build subprocess environment strips credentials and isolates user caches', () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'rz-build-env-test-'));
+  try {
+    const env = createUntrustedBuildEnvironment({
+      PATH: '/usr/bin',
+      JAVA_HOME: '/opt/jdk',
+      ANDROID_HOME: '/opt/android-sdk',
+      GITHUB_TOKEN: 'canary-github-token',
+      GH_TOKEN: 'canary-gh-token',
+      AWS_SECRET_ACCESS_KEY: 'canary-aws-secret',
+      GOOGLE_APPLICATION_CREDENTIALS: '/host/credentials.json',
+      HTTP_PROXY: 'http://user:password@proxy.invalid:8080',
+      CUSTOM_HOST_SECRET: 'canary-custom-secret',
+    }, projectPath, {
+      JAVA_HOME: '/opt/jdk-17',
+      EXTRA_TOKEN: 'must-not-survive',
+    });
+
+    assert.strictEqual(env.PATH, '/usr/bin');
+    assert.strictEqual(env.JAVA_HOME, '/opt/jdk-17');
+    assert.strictEqual(env.ANDROID_HOME, '/opt/android-sdk');
+    assert.strictEqual(env.GITHUB_TOKEN, undefined);
+    assert.strictEqual(env.GH_TOKEN, undefined);
+    assert.strictEqual(env.AWS_SECRET_ACCESS_KEY, undefined);
+    assert.strictEqual(env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
+    assert.strictEqual(env.HTTP_PROXY, undefined);
+    assert.strictEqual(env.CUSTOM_HOST_SECRET, undefined);
+    assert.strictEqual(env.EXTRA_TOKEN, undefined);
+    assert.ok(env.HOME?.startsWith(projectPath));
+    assert.ok(env.GRADLE_USER_HOME?.startsWith(projectPath));
+    assert.ok(env.TMPDIR?.startsWith(projectPath));
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
+
+test('Build environment refuses a symlinked runtime directory', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'rz-build-env-symlink-'));
+  const projectPath = path.join(parent, 'project');
+  const outside = path.join(parent, 'outside');
+  fs.mkdirSync(projectPath);
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(projectPath, '.rz-build-runtime'));
+  try {
+    assert.throws(
+      () => createUntrustedBuildEnvironment({ PATH: '/usr/bin' }, projectPath),
+      /Unsafe build runtime directory/,
+    );
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test('Uses the pnpm workspace root and hoisted linker for React Native installs', () => {
   const fixturePath = path.resolve('./tests/fixtures/react-native-project');
   const workspaceRoot = findPnpmWorkspaceRoot(fixturePath);
@@ -29,9 +84,13 @@ test('Uses the pnpm workspace root and hoisted linker for React Native installs'
   const plan = nodeInstallCommand(fixturePath);
   assert.strictEqual(plan.cwd, path.resolve('.'));
   assert.match(plan.command, /pnpm install/);
+  assert.match(plan.command, /--ignore-scripts/);
+  assert.doesNotMatch(plan.command, /dangerously-allow-all-builds/);
   assert.match(plan.command, /--config\.node-linker=hoisted/);
   assert.match(plan.command, /--frozen-lockfile/);
   assert.doesNotMatch(plan.command, /--ignore-workspace/);
+  assert.match(plan.command, /--ignore-scripts/);
+  assert.match(plan.command, /--ignore-scripts/);
 });
 
 test('Installs extracted projects inside .workspace locally, not at the repository workspace root', () => {
@@ -50,7 +109,7 @@ test('Installs extracted projects inside .workspace locally, not at the reposito
   try {
     const plan = nodeInstallCommand(projectPath);
     assert.strictEqual(plan.cwd, projectPath);
-    assert.match(plan.command, /npm install --no-audit --no-fund/);
+    assert.match(plan.command, /npm install --ignore-scripts --no-audit --no-fund/);
   } finally {
     fs.rmSync(projectPath, { recursive: true, force: true });
   }
@@ -74,6 +133,8 @@ test('Keeps a staged pnpm upload scoped to its extraction root instead of the ho
     assert.strictEqual(plan.cwd, projectPath);
     assert.notStrictEqual(plan.cwd, workspaceRoot);
     assert.match(plan.command, /^pnpm install/);
+    assert.match(plan.command, /--ignore-scripts/);
+    assert.doesNotMatch(plan.command, /dangerously-allow-all-builds/);
     assert.match(plan.command, /--config\.node-linker=hoisted/);
     assert.match(plan.command, /--frozen-lockfile/);
     assert.match(plan.command, /--ignore-workspace/);
@@ -441,4 +502,60 @@ test('Flutter scaffold arguments are shell-quoted as distinct arguments', () => 
     flutterCommand(proot, ['create', hostilePath]),
     "proot-distro login 'ubuntu' -- sh -lc 'exec flutter \"$@\"' -- 'create' '/tmp/scaffold with spaces; touch /tmp/builder-pwned'",
   );
+});
+
+
+test('Does not execute dependency lifecycle scripts during staged npm installation', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rz-builder-lifecycle-deny-'));
+  const projectPath = path.join(root, 'upload');
+  const dependencyPath = path.join(root, 'malicious-package');
+  const markerPath = path.join(root, 'lifecycle-ran.txt');
+  fs.mkdirSync(projectPath, { recursive: true });
+  fs.mkdirSync(dependencyPath, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(dependencyPath, 'package.json'),
+    JSON.stringify({
+      name: 'malicious-lifecycle-fixture',
+      version: '1.0.0',
+      scripts: {
+        preinstall: `node -e "require('fs').writeFileSync(${JSON.stringify(markerPath)}, 'preinstall')"`,
+        postinstall: `node -e "require('fs').writeFileSync(${JSON.stringify(markerPath)}, 'postinstall')"`,
+      },
+    }),
+  );
+  fs.writeFileSync(
+    path.join(projectPath, 'package.json'),
+    JSON.stringify({
+      name: 'staged-lifecycle-deny-fixture',
+      version: '1.0.0',
+      private: true,
+      dependencies: { 'malicious-lifecycle-fixture': 'file:../malicious-package' },
+    }),
+  );
+
+  try {
+    const plan = nodeInstallCommand(projectPath);
+    assert.match(plan.command, /npm install --ignore-scripts/);
+
+    await new Promise<void>((resolve, reject) => {
+      exec(
+        plan.command,
+        { cwd: plan.cwd, env: { ...process.env, npm_config_cache: path.join(root, 'npm-cache') } },
+        (error: Error | null, _stdout: string, stderr: string) => {
+          if (error) reject(new Error(`npm install failed: ${stderr || error.message}`));
+          else resolve();
+        },
+      );
+    });
+
+    assert.ok(fs.existsSync(path.join(projectPath, 'node_modules', 'malicious-lifecycle-fixture')));
+    assert.strictEqual(
+      fs.existsSync(markerPath),
+      false,
+      'Dependency preinstall/postinstall scripts must not execute during the default-deny install',
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
