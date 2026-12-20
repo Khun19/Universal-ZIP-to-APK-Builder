@@ -156,3 +156,32 @@ not close the process-isolation, network-egress or hard-resource-quota gates.
 Keep the upload security milestone **BLOCKED** until the missing controls are
 implemented and adversarial regression evidence passes. Never label the
 interim runner arrangement as complete sandbox isolation.
+
+
+## Production Worker sandbox admission gate (fail-closed)
+
+The production Worker now calls `assertProductionSandboxAvailable()` before
+executing any build strategy. The adapter deliberately rejects every
+production build while no verified OS sandbox supervisor is integrated.
+There is no environment-variable or uploaded-project override.
+
+This is a protective admission gate, **not a completed sandbox**. It prevents
+the current direct `child_process` execution path from processing uploaded
+source until all controls below are enforced by one trusted supervisor:
+
+- user, mount, PID and network namespace isolation;
+- delegated cgroup v2 CPU, memory and PID limits;
+- a genuine hard disk quota or per-build quota filesystem;
+- default-deny egress and a controlled dependency registry proxy;
+- process-tree termination on completion, timeout and cancellation, followed
+  by verification that the build cgroup is empty;
+- host filesystem and credential isolation.
+
+A capability probe, PRoot, environment filtering, or GitHub-hosted job
+ephemerality does not satisfy these controls. The adapter must not be changed
+to admit builds merely because a helper binary exists; the helper must own
+all untrusted command execution and pass adversarial regression tests.
+
+**Current production behavior:** build requests are rejected with
+`RZ_SANDBOX_UNAVAILABLE`. This intentionally blocks production builds until
+the enforcement implementation and acceptance tests are complete.
