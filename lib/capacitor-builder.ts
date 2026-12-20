@@ -107,11 +107,12 @@ export async function syncCapacitorAndroid(
 
   const sync = capacitorCommand(manager, 'sync');
   logs.push(`Running: ${sync.command} ${sync.args.join(' ')}`);
-  const syncResult = await execFileAsync(sync.command, sync.args, {
-    cwd: projectPath,
-    timeout: 10 * 60 * 1000,
-    maxBuffer: 4 * 1024 * 1024,
-    env: buildEnvironment,
+  const syncResult = await runSandboxCommand({
+    schemaVersion: 1, command: sync.command, args: sync.args,
+    cwd: path.resolve(projectPath), workspaceRoot: path.resolve(projectPath),
+    env: Object.fromEntries(Object.entries(buildEnvironment).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+    timeoutMs: 10 * 60 * 1000, maxOutputBytes: 4 * 1024 * 1024,
+    resourceProfile: 'build', networkPolicy: 'dependency-proxy',
   });
 
   if (syncResult.stdout) logs.push(`[Capacitor sync]: ${String(syncResult.stdout)}`);
