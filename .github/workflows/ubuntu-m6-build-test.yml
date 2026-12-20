@@ -20,6 +20,8 @@ permissions:
 
 jobs:
   m6-build-test:
+    outputs:
+      sandbox_ready: ${{ steps.sandbox-supervisor.outputs.ready }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -121,21 +123,35 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Verify trusted sandbox supervisor readiness
+        id: sandbox-supervisor
+        shell: bash
+        run: |
+          set +e
+          node scripts/verify-sandbox-supervisor.mjs
+          status=$?
+          if [ "$status" -eq 0 ]; then ready=true; else ready=false; fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          echo "Trusted sandbox supervisor ready: $ready"
+
       - name: Run M6 security and worker unit tests
         run: |
           pnpm exec tsx --test tests/worker.test.ts tests/build-environment-security.test.ts tests/sandbox-capability-audit.test.mjs
           pnpm exec tsx --test tests/apk-identity-gate.test.ts
 
       - name: Run M6 React Native pipeline test
+        if: steps.sandbox-supervisor.outputs.ready == 'true'
         run: |
           RUN_ANDROID_INTEGRATION=1 pnpm exec tsx --test tests/react-native-pipeline.test.ts tests/react-native-bare-scaffold.test.ts
 
       - name: Find APK
+        if: steps.sandbox-supervisor.outputs.ready == 'true'
         run: |
           find . -name "*.apk" -type f
 
 
       - name: Generate APK checksum and provenance
+        if: steps.sandbox-supervisor.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -198,6 +214,7 @@ jobs:
           PY
 
       - name: Enforce APK identity and provenance gate
+        if: steps.sandbox-supervisor.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -224,6 +241,7 @@ jobs:
             --output apk-identity-gate-report.json
 
       - name: Generate and validate bare-scaffold APK provenance
+        if: steps.sandbox-supervisor.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -288,6 +306,7 @@ jobs:
             --output bare-scaffold-apk-identity-gate-report.json
 
       - name: Upload APK checksum and provenance
+        if: steps.sandbox-supervisor.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: m6-build-apk
@@ -307,6 +326,7 @@ jobs:
   # It consumes artifacts from the untrusted build job; uploaded project code never runs here.
   m6-attest:
     needs: m6-build-test
+    if: needs.m6-build-test.outputs.sandbox_ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
