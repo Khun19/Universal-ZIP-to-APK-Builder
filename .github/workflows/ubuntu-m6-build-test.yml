@@ -17,13 +17,13 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  attestations: write
 
 jobs:
   m6-build-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout exact commit
@@ -274,30 +274,6 @@ jobs:
             --registry docs/tested-apk-registry.json \
             --output bare-scaffold-apk-identity-gate-report.json
 
-      - name: Generate signed provenance attestation for M6 APK
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: .workspace/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Generate signed provenance attestation for bare-scaffold APK
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: .workspace/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Independently verify signed APK attestations
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh --version
-          gh attestation verify \
-            .workspace/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk \
-            --repo "$GITHUB_REPOSITORY"
-          gh attestation verify \
-            .workspace/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk \
-            --repo "$GITHUB_REPOSITORY"
-
       - name: Upload APK checksum and provenance
         uses: actions/upload-artifact@v4
         with:
@@ -313,3 +289,43 @@ jobs:
             bare-scaffold-apk-identity-gate-report.json
           if-no-files-found: error
           retention-days: 14
+  
+  # This trusted job is the only job allowed to request OIDC and publish attestations.
+  # It consumes artifacts from the untrusted build job; uploaded project code never runs here.
+  m6-attest:
+    needs: m6-build-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download validated build outputs
+        uses: actions/download-artifact@v4
+        with:
+          name: m6-build-apk
+          path: artifacts
+
+      - name: Generate signed provenance attestation for M6 APK
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Generate signed provenance attestation for bare-scaffold APK
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Independently verify signed APK attestations
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify \
+            artifacts/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk \
+            --repo "$GITHUB_REPOSITORY"
+          gh attestation verify \
+            artifacts/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk \
+            --repo "$GITHUB_REPOSITORY"
