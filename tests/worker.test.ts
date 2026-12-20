@@ -1,4 +1,5 @@
-import { ensureReactNativeHermesCommand, createUntrustedBuildEnvironment } from '../lib/worker.ts';
+import { ensureReactNativeHermesCommand } from '../lib/worker.ts';
+import { createUntrustedBuildEnvironment } from '../lib/build-environment.ts';
 import { test } from 'node:test';
 import assert from 'node:assert';
 import {
