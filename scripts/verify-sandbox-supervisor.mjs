@@ -24,6 +24,12 @@ function reject(reason) {
 }
 
 try {
+  for (const directory of ['/usr', '/usr/local', '/usr/local/libexec']) {
+    const parent = fs.lstatSync(directory);
+    if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== 0 || (parent.mode & 0o022) !== 0) {
+      throw new Error(`unsafe supervisor directory: ${directory}`);
+    }
+  }
   const stat = fs.lstatSync(helper);
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('helper must be a regular non-symlink file');
   if (stat.uid !== 0) throw new Error('helper must be owned by root');
