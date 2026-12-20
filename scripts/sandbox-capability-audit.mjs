@@ -13,8 +13,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export function hasDefaultRoute(routeTableText) {
-  return routeTableText.split('\\n').slice(1).some((line) => {
-    const columns = line.trim().split(/\\s+/);
+  return routeTableText.split('\n').slice(1).some((line) => {
+    const columns = line.trim().split(/\s+/);
     return columns.length > 1 && columns[1] === '00000000';
   });
 }
