@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import {
   SandboxUnavailableError,
+  assertProductionSandboxAvailable,
   validateSandboxExecutionRequest,
   type SandboxExecutionRequest,
 } from '../lib/sandbox-adapter.ts';
@@ -62,8 +63,11 @@ test('rejects unsupported manifest schema and resource/network policies', () => 
   assert.throws(() => validateSandboxExecutionRequest(request({ networkPolicy: 'allow-all' as 'deny' })), /network policy/);
 });
 
-test('production admission still fails closed when no verified supervisor is installed', () => {
-  // The admission function intentionally does not accept a test/env bypass.
-  assert.ok(SandboxUnavailableError);
+test('production admission still fails closed with no verified supervisor integration', () => {
+  assert.throws(() => assertProductionSandboxAvailable(), (error: unknown) => {
+    assert.ok(error instanceof SandboxUnavailableError);
+    assert.equal(error.code, 'RZ_SANDBOX_UNAVAILABLE');
+    return true;
+  });
   assert.equal(path.isAbsolute('/usr/local/libexec/rz-sandbox-supervisor'), true);
 });
