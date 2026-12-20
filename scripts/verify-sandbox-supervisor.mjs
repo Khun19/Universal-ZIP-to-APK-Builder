@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Admit native integration builds only when a root-owned trusted supervisor
- * reports every mandatory control active. This is a readiness check, not a
- * substitute for the supervisor or a way to bypass the production gate.
+ * Admit native integration builds only when the fixed root-owned trusted
+ * supervisor reports every mandatory control active. This is a readiness
+ * check, not a substitute for the supervisor or a way to bypass the gate.
  */
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
-const helper = process.env.RZ_SANDBOX_SUPERVISOR_PATH || '/usr/local/libexec/rz-sandbox-supervisor';
+const helper = '/usr/local/libexec/rz-sandbox-supervisor';
 const required = [
   'namespaceIsolation',
   'cgroupCpuMemoryPidLimits',
