@@ -16,7 +16,7 @@ const productionExecutionFiles = [
 test('all production build modules delegate subprocess execution to the sandbox adapter', () => {
   for (const relative of productionExecutionFiles) {
     const source = fs.readFileSync(path.join(root, relative), 'utf8');
-    assert.match(source, /sandbox-adapter\.ts|@workspace\\/sandbox/, relative + ' must import the sandbox adapter package');
+    assert.ok(source.includes('sandbox-adapter.ts') || source.includes('@workspace/sandbox'), relative + ' must import the sandbox adapter package');
     assert.doesNotMatch(source, /from ['"](?:node:)?child_process['"]|require\(['"]child_process['"]\)/, relative + ' must not import child_process directly');
   }
 });
