@@ -105,7 +105,7 @@ export function collectSandboxCapabilityReport() {
     ? commandProbe('unshare', ['--user', '--map-root-user', '--mount', '--pid', '--fork', '--net', 'true'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   const netnsDefaultDeny = linux
-    ? commandProbe('unshare', ['--net', '--', 'sh', '-c', '! awk \'$2 == "00000000" { found=1 } END { exit found ? 1 : 0 }\' /proc/net/route'])
+    ? commandProbe('unshare', ['--net', '--', 'sh', '-c', '! awk \'NR > 1 && $2 == "00000000" { found=1 } END { exit found ? 0 : 1 }\' /proc/net/route'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   // GitHub-hosted runners commonly expose passwordless sudo. Probe that
   // boundary separately: an unprivileged namespace failure must not be
@@ -114,7 +114,7 @@ export function collectSandboxCapabilityReport() {
     ? commandProbe('sudo', ['-n', 'unshare', '--user', '--map-root-user', '--mount', '--pid', '--fork', '--net', 'true'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   const privilegedNetnsDefaultDeny = linux
-    ? commandProbe('sudo', ['-n', 'unshare', '--user', '--map-root-user', '--net', '--', 'sh', '-c', '! awk \'$2 == "00000000" { found=1 } END { exit found ? 1 : 0 }\' /proc/net/route'])
+    ? commandProbe('sudo', ['-n', 'unshare', '--user', '--map-root-user', '--net', '--', 'sh', '-c', '! awk \'NR > 1 && $2 == "00000000" { found=1 } END { exit found ? 0 : 1 }\' /proc/net/route'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   const privilegedCgroupWrite = linux
     ? commandProbe('sudo', ['-n', 'sh', '-c', 'test -w /sys/fs/cgroup'])
