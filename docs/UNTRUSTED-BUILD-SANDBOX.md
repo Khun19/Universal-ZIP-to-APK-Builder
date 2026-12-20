@@ -56,7 +56,7 @@ destinations fail closed and produce an auditable denial record.
 - Malicious dependency lifecycle regression fixture.
 - Minimal subprocess environment helper with credential-variable stripping,
   per-project HOME/cache directories and symlink checks.
-- Covered React Native install/prebuild/scaffold, Flutter and Gradle subprocess
+- Covered React Native install/prebuild/scaffold, Flutter, Gradle, Web/PWA and Capacitor subprocess
   paths use the sanitized environment.
 - Regression tests for canary secrets, environment overrides and runtime-path
   symlink rejection.
