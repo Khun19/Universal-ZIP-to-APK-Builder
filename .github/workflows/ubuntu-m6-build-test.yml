@@ -108,9 +108,22 @@ jobs:
           echo "Source commit: $SOURCE_COMMIT"
           echo "Workflow checkout/merge SHA: $WORKFLOW_SHA"
 
+      - name: Audit Linux sandbox capabilities (diagnostic only)
+        run: |
+          node scripts/sandbox-capability-audit.mjs --output sandbox-capability-report.json
+
+      - name: Upload sandbox capability evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rz-sandbox-capability-audit
+          path: sandbox-capability-report.json
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Run M6 security and worker unit tests
         run: |
-          pnpm exec tsx --test tests/worker.test.ts tests/build-environment-security.test.ts
+          pnpm exec tsx --test tests/worker.test.ts tests/build-environment-security.test.ts tests/sandbox-capability-audit.test.mjs
           pnpm exec tsx --test tests/apk-identity-gate.test.ts
 
       - name: Run M6 React Native pipeline test
