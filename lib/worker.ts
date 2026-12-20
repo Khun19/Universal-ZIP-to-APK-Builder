@@ -10,6 +10,7 @@ import { buildWebProject, findWebProjectRoot } from './web-builder.ts';
 import { syncCapacitorAndroid } from './capacitor-builder.ts';
 import { parseBuildTimeoutMs } from '@workspace/shared';
 import { createUntrustedBuildEnvironment } from './build-environment.ts';
+import { assertProductionSandboxAvailable } from './sandbox-adapter.ts';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -988,6 +989,19 @@ export async function executeBuildJob(
       success: false,
       logs: ['Error: Unknown build strategy.'],
       error: 'Invalid strategy'
+    };
+  }
+
+  // This is the production admission gate. Do not execute any command against
+  // uploaded source until a verified OS sandbox supervisor is integrated.
+  try {
+    assertProductionSandboxAvailable();
+  } catch (sandboxError) {
+    const message = sandboxError instanceof Error ? sandboxError.message : String(sandboxError);
+    return {
+      success: false,
+      logs: [message],
+      error: message,
     };
   }
 
