@@ -50,6 +50,33 @@ The exact domains must be established from observed React Native, Expo, Flutter,
 Gradle, Maven and Android SDK fixtures, then allowlisted explicitly. Unknown
 destinations fail closed and produce an auditable denial record.
 
+## CI trust-boundary implementation
+
+The Ubuntu M6 workflow now separates the build/test job from the attestation
+publisher:
+
+- The build/test job has only `contents: read`; it has no OIDC token or
+  attestation-write permission.
+- APKs, checksums, provenance JSON and identity-gate reports are uploaded as
+  build outputs.
+- A dependent, fresh Ubuntu job downloads those outputs and alone receives
+  `id-token: write` and `attestations: write`.
+- The attestation job does not checkout the submitted repository or execute
+  uploaded project scripts; it only downloads artifacts, attests and verifies.
+
+This reduces the risk of uploaded build code stealing the attestation job's
+OIDC identity. It does not prove the APK is benign: artifact content remains
+untrusted and must pass the independent identity/provenance checks. GitHub
+artifact transfer is a trust boundary and should be hardened further with
+checksums and immutable artifact identity before release.
+
+**Scope limitation:** GitHub-hosted Ubuntu provides a fresh hosted runner VM
+per job. The build job is therefore an ephemeral CI execution boundary, not a
+per-upload VM that the product orchestrator controls. It does not provide
+project-controlled network egress policy or per-build hard resource quotas.
+The production worker's uploaded-project subprocesses are not yet isolated by
+a VM/microVM. Do not mark the overall Sandbox Isolation gate PASS.
+
 ## Implemented in this PR branch
 
 - Lifecycle scripts denied by default for supported Node package managers.
