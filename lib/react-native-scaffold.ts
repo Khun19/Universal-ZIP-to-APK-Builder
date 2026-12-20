@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { createUntrustedBuildEnvironment } from './build-environment.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -96,7 +97,7 @@ export function resolveReactNativeEntryFile(projectPath: string): string {
 export async function generateReactNativeAndroidScaffold(
   projectPath: string,
   declaredReactNativeVersion: unknown,
-  environment: NodeJS.ProcessEnv = process.env,
+  environment: NodeJS.ProcessEnv = createUntrustedBuildEnvironment(process.env, projectPath),
 ): Promise<ReactNativeScaffoldResult> {
   const projectRoot = path.resolve(projectPath);
   const androidPath = path.join(projectRoot, 'android');
