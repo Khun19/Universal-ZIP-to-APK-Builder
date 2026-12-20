@@ -3,6 +3,7 @@ import formidable from 'formidable';
 import * as path from 'path';
 import * as fs from 'fs';
 import { executeBuildJob } from './worker.ts';
+import { assertProductionSandboxAvailable } from './sandbox-adapter.ts';
 import {
   analyzeProjectFiles,
 } from './analyzer.ts';
@@ -185,6 +186,8 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
           : {};
 
         console.log(`🚀 Building APK...`);
+        // Production upload admission: reject before invoking any project-controlled command.
+        assertProductionSandboxAvailable();
         const analysis = analyzeProjectFiles(filePaths, packageJson);
         if (analysis.projectType === 'Unknown') {
           throw new Error('Unable to determine project type');
