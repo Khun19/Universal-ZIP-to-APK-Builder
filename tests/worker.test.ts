@@ -29,9 +29,13 @@ test('Uses the pnpm workspace root and hoisted linker for React Native installs'
   const plan = nodeInstallCommand(fixturePath);
   assert.strictEqual(plan.cwd, path.resolve('.'));
   assert.match(plan.command, /pnpm install/);
+  assert.match(plan.command, /--ignore-scripts/);
+  assert.doesNotMatch(plan.command, /dangerously-allow-all-builds/);
   assert.match(plan.command, /--config\.node-linker=hoisted/);
   assert.match(plan.command, /--frozen-lockfile/);
   assert.doesNotMatch(plan.command, /--ignore-workspace/);
+  assert.match(plan.command, /--ignore-scripts/);
+  assert.match(plan.command, /--ignore-scripts/);
 });
 
 test('Installs extracted projects inside .workspace locally, not at the repository workspace root', () => {
@@ -50,7 +54,7 @@ test('Installs extracted projects inside .workspace locally, not at the reposito
   try {
     const plan = nodeInstallCommand(projectPath);
     assert.strictEqual(plan.cwd, projectPath);
-    assert.match(plan.command, /npm install --no-audit --no-fund/);
+    assert.match(plan.command, /npm install --ignore-scripts --no-audit --no-fund/);
   } finally {
     fs.rmSync(projectPath, { recursive: true, force: true });
   }
@@ -74,6 +78,8 @@ test('Keeps a staged pnpm upload scoped to its extraction root instead of the ho
     assert.strictEqual(plan.cwd, projectPath);
     assert.notStrictEqual(plan.cwd, workspaceRoot);
     assert.match(plan.command, /^pnpm install/);
+    assert.match(plan.command, /--ignore-scripts/);
+    assert.doesNotMatch(plan.command, /dangerously-allow-all-builds/);
     assert.match(plan.command, /--config\.node-linker=hoisted/);
     assert.match(plan.command, /--frozen-lockfile/);
     assert.match(plan.command, /--ignore-workspace/);
