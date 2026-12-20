@@ -16,13 +16,13 @@ const productionExecutionFiles = [
 test('all production build modules delegate subprocess execution to the sandbox adapter', () => {
   for (const relative of productionExecutionFiles) {
     const source = fs.readFileSync(path.join(root, relative), 'utf8');
-    assert.match(source, /sandbox-adapter\.ts/, relative + ' must import the sandbox adapter');
+    assert.match(source, /sandbox-adapter\.ts|@workspace\\/sandbox/, relative + ' must import the sandbox adapter package');
     assert.doesNotMatch(source, /from ['"](?:node:)?child_process['"]|require\(['"]child_process['"]\)/, relative + ' must not import child_process directly');
   }
 });
 
 test('the adapter launches only the fixed trusted supervisor path', () => {
-  const source = fs.readFileSync(path.join(root, 'lib/sandbox-adapter.ts'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'lib/sandbox/src/index.ts'), 'utf8');
   assert.match(source, /const SUPERVISOR_PATH = ['"]\/usr\/local\/libexec\/rz-sandbox-supervisor['"]/);
   assert.match(source, /spawn\(SUPERVISOR_PATH, \['run', '--manifest-stdin'\]/);
   assert.doesNotMatch(source, /exec\(|execSync\(|execFileSync\(/);
