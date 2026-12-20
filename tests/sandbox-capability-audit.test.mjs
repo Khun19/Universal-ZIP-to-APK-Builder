@@ -26,7 +26,7 @@ test('command probe reports unavailable executables without throwing', () => {
 });
 
 test('default-route parser detects only actual IPv4 default routes', () => {
-  assert.equal(hasDefaultRoute('Iface Destination Gateway Flags RefCnt Use Metric Mask\\neth0 00000000 0102A8C0 0003 0 0 100 00000000'), true);
-  assert.equal(hasDefaultRoute('Iface Destination Gateway Flags RefCnt Use Metric Mask\\nlo 000000FF 00000000 0001 0 0 0 000000FF'), false);
-  assert.equal(hasDefaultRoute('Iface Destination Gateway Flags RefCnt Use Metric Mask\\n'), false);
+  assert.equal(hasDefaultRoute('Iface Destination Gateway Flags RefCnt Use Metric Mask\neth0 00000000 0102A8C0 0003 0 0 100 00000000'), true);
+  assert.equal(hasDefaultRoute('Iface Destination Gateway Flags RefCnt Use Metric Mask\nlo 000000FF 00000000 0001 0 0 0 000000FF'), false);
+  assert.equal(hasDefaultRoute('Iface Destination Gateway Flags RefCnt Use Metric Mask\n'), false);
 });
