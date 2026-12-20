@@ -151,7 +151,7 @@ export function findWebProjectRoot(projectPath: string): string {
   return candidates[0]?.directory || projectPath;
 }
 
-function getInstallArgs(manager: PackageManager, projectPath: string): string[] {
+export function getInstallArgs(manager: PackageManager, projectPath: string): string[] {
   switch (manager) {
     case 'pnpm':
       return ['install', '--ignore-workspace', '--ignore-scripts'];
