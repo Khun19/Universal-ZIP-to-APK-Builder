@@ -107,16 +107,27 @@ export function collectSandboxCapabilityReport() {
     ? commandProbe('sudo', ['-n', 'unshare', '--user', '--map-root-user', '--mount', '--pid', '--fork', '--net', 'true'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   const privilegedNetnsDefaultDeny = linux
-    ? commandProbe('sudo', ['-n', 'unshare', '--net', '--', 'sh', '-c', '! awk \'$2 == "00000000" { found=1 } END { exit found ? 1 : 0 }\' /proc/net/route'])
+    ? commandProbe('sudo', ['-n', 'unshare', '--user', '--map-root-user', '--net', '--', 'sh', '-c', '! awk \'$2 == "00000000" { found=1 } END { exit found ? 1 : 0 }\' /proc/net/route'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   const privilegedCgroupWrite = linux
     ? commandProbe('sudo', ['-n', 'sh', '-c', 'test -w /sys/fs/cgroup'])
+    : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
+  // A permission check is insufficient: create a real child cgroup, write/read
+  // all three controller limits, and verify cgroup.kill before cleanup.
+  const privilegedCgroupLimitEnforcement = linux
+    ? commandProbe('sudo', ['-n', 'sh', '-c', 'set -eu; d=/sys/fs/cgroup/rz-sandbox-probe-$; mkdir "$d"; trap \'rmdir "$d" 2>/dev/null || true\' EXIT; printf "10000 100000" > "$d/cpu.max"; printf "16777216" > "$d/memory.max"; printf "16" > "$d/pids.max"; test "$(cat "$d/cpu.max")" = "10000 100000"; test "$(cat "$d/memory.max")" = "16777216"; test "$(cat "$d/pids.max")" = "16"; test -e "$d/cgroup.kill"'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   // Test a real bounded filesystem in a private mount namespace. This is
   // diagnostic only; tmpfs is RAM-backed and is acceptable as a build quota
   // only when paired with a hard cgroup memory limit.
   const boundedTmpfsQuota = linux
     ? commandProbe('sudo', ['-n', 'unshare', '--mount', '--fork', 'sh', '-c', "set -eu; d=$(mktemp -d); mount -t tmpfs -o size=1m,nr_inodes=16 tmpfs \"$d\"; trap 'umount \"$d\"; rmdir \"$d\"' EXIT; if dd if=/dev/zero of=\"$d/bytes\" bs=1M count=2 status=none 2>/dev/null; then exit 21; fi; i=0; while [ \"$i\" -lt 40 ]; do touch \"$d/i$i\" 2>/dev/null || break; i=$((i+1)); done; [ \"$i\" -lt 40 ]"])
+    : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
+  // A bounded loopback ext4 image is a persistent-storage quota candidate:
+  // the backing image caps bytes and mkfs -N caps inode capacity. This is a
+  // real mount/write exhaustion probe, unlike directory-size polling.
+  const boundedLoopbackFilesystemQuota = linux
+    ? commandProbe('sudo', ['-n', 'unshare', '--mount', '--fork', 'sh', '-c', 'set -eu; mount --make-rprivate /; d=$(mktemp -d); img="$d/build-quota.img"; m="$d/mnt"; mkdir "$m"; trap \'umount "$m" 2>/dev/null || true; rm -rf "$d"\' EXIT; truncate -s 64M "$img"; mkfs.ext4 -F -q -N 128 "$img"; mount -o loop "$img" "$m"; i=0; while [ "$i" -lt 512 ]; do if ! touch "$m/inode-$i" 2>/dev/null; then break; fi; i=$((i+1)); done; test "$i" -lt 512; rm -f "$m"/inode-*; if dd if=/dev/zero of="$m/bytes" bs=1M count=96 status=none 2>/dev/null; then exit 32; fi'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   const supervisorPath = '/usr/local/libexec/rz-sandbox-supervisor';
   const supervisorInstalled = fs.existsSync(supervisorPath) && (() => {
@@ -133,7 +144,9 @@ export function collectSandboxCapabilityReport() {
     privilegedNamespaceCreation: privilegedNamespaces.available,
     privilegedNetworkNamespaceHasNoDefaultRoute: privilegedNetnsDefaultDeny.available,
     privilegedCgroupRootWritable: privilegedCgroupWrite.available,
+    privilegedCgroupCpuMemoryPidLimitsEnforced: privilegedCgroupLimitEnforcement.available,
     boundedTmpfsByteAndInodeQuota: boundedTmpfsQuota.available,
+    boundedLoopbackFilesystemByteAndInodeQuota: boundedLoopbackFilesystemQuota.available,
     cgroupKillAvailable: cgroupKill,
     hardDiskQuotaMountCandidate: hardDiskQuotaCandidate,
     trustedSupervisorInstalled: supervisorInstalled,
@@ -143,7 +156,7 @@ export function collectSandboxCapabilityReport() {
     host: { platform: process.platform, release: os.release(), architecture: os.arch() },
     cgroup: { root: cgroupRoot, controllers, subtreeControl, writable: cgroupWritable, delegationCandidate: cgroupDelegationCandidate },
     rootFilesystem: mount,
-    probes: { namespaces: namespace, networkNamespace: netnsDefaultDeny, privilegedNamespaces, privilegedNetworkNamespace: privilegedNetnsDefaultDeny, privilegedCgroupWrite, boundedTmpfsQuota },
+    probes: { namespaces: namespace, networkNamespace: netnsDefaultDeny, privilegedNamespaces, privilegedNetworkNamespace: privilegedNetnsDefaultDeny, privilegedCgroupWrite, privilegedCgroupLimitEnforcement, boundedTmpfsQuota, boundedLoopbackFilesystemQuota },
     controls,
     productionReady: false,
     productionReadyReason: 'Diagnostic probes are not a supervisor. Production admission remains fail-closed until a trusted executor enforces every required control and adversarial tests pass.',
