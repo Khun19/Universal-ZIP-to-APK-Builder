@@ -34,7 +34,8 @@ def read_kv(name):
     return result
 
 def launch(code, timeout=10):
-    ready = pathlib.Path(tempfile.mktemp(prefix="rz-cgroup-ready-"))
+    ready_dir = pathlib.Path(tempfile.mkdtemp(prefix="rz-cgroup-ready-"))
+    ready = ready_dir / "go"
     proc = subprocess.Popen([sys.executable, "-c", code, str(ready)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         write("cgroup.procs", proc.pid)
@@ -44,6 +45,7 @@ def launch(code, timeout=10):
         proc.kill()
         proc.wait()
         ready.unlink(missing_ok=True)
+        ready_dir.rmdir()
         raise
 
 try:
@@ -86,6 +88,7 @@ time.sleep(.2)
         p.wait(timeout=3)
     finally:
         ready.unlink(missing_ok=True)
+        ready.parent.rmdir()
     after_oom = read_kv("memory.events").get("oom_kill", 0)
     report["memoryOomEnforcement"] = after_oom > before_oom
 
@@ -108,6 +111,7 @@ else:
         report["pidLimitEnforcement"] = p.wait(timeout=5) == 0
     finally:
         ready.unlink(missing_ok=True)
+        ready.parent.rmdir()
 
     write("pids.max", 16)
     tree_code = """
@@ -133,6 +137,7 @@ else:
         report["processTreeKill"] = events.get("populated", 1) == 0
     finally:
         ready.unlink(missing_ok=True)
+        ready.parent.rmdir()
 
     print(json.dumps(report, sort_keys=True))
     if not all(report.values()):
