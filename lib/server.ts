@@ -103,7 +103,12 @@ async function handleBuildRequest(payload: BuildRequestPayload): Promise<BuildRe
   const strategy = determineBuildStrategy(analysis);
 
   // Production upload admission: reject before any untrusted build command runs.
-  assertProductionSandboxAvailable();
+  try {
+    assertProductionSandboxAvailable();
+  } catch (sandboxError) {
+    const message = sandboxError instanceof Error ? sandboxError.message : String(sandboxError);
+    return { success: false, logs: [message], error: message };
+  }
 
   // 4. Build Worker Execution
   const jobResult = await executeBuildJob(
