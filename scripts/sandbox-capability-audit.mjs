@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+/**
+ * Read-only Linux sandbox capability audit.
+ *
+ * This is diagnostic evidence only. It never authorizes production builds.
+ * A successful namespace probe does not prove filesystem, cgroup, network,
+ * disk quota, or process-lifecycle enforcement.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export function commandProbe(command, args, timeout = 5000) {
+  const result = spawnSync(command, args, {
+    encoding: 'utf8',
+    timeout,
+    env: { PATH: process.env.PATH || '/usr/bin:/bin' },
+  });
+  return {
+    available: result.status === 0,
+    status: result.status,
+    error: result.error?.code || result.error?.message || null,
+    stdout: (result.stdout || '').trim().slice(0, 1000),
+    stderr: (result.stderr || '').trim().slice(0, 1000),
+  };
+}
+
+function readText(file) {
+  try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; }
+}
+
+function rootMount() {
+  const lines = readText('/proc/self/mountinfo').split('\n');
+  let selected = null;
+  for (const line of lines) {
+    const split = line.indexOf(' - ');
+    if (split < 0) continue;
+    const left = line.slice(0, split).split(' ');
+    const right = line.slice(split + 3).split(' ');
+    const mountPoint = left[4]?.replace(/\\040/g, ' ');
+    if (!mountPoint || !('/'.startsWith(mountPoint) || mountPoint === '/')) continue;
+    if (!selected || mountPoint.length > selected.mountPoint.length) {
+      selected = { mountPoint, fsType: right[0] || 'unknown', superOptions: right.slice(2).join(',') };
+    }
+  }
+  return selected || { mountPoint: '/', fsType: 'unknown', superOptions: '' };
+}
+
+export function collectSandboxCapabilityReport() {
+  const linux = process.platform === 'linux';
+  const cgroupRoot = '/sys/fs/cgroup';
+  const controllers = readText(path.join(cgroupRoot, 'cgroup.controllers')).split(/\\s+/).filter(Boolean);
+  const subtreeControl = readText(path.join(cgroupRoot, 'cgroup.subtree_control')).split(/\\s+/).filter(Boolean);
+  let cgroupWritable = false;
+  try { fs.accessSync(cgroupRoot, fs.constants.W_OK); cgroupWritable = true; } catch {}
+  const requiredControllers = ['cpu', 'memory', 'pids'];
+  const cgroupDelegated = linux &&
+    fs.existsSync(path.join(cgroupRoot, 'cgroup.controllers')) &&
+    cgroupWritable &&
+    requiredControllers.every((item) => controllers.includes(item)) &&
+    requiredControllers.every((item) => subtreeControl.includes(item) || subtreeControl.includes('+' + item));
+  const mount = rootMount();
+  const quotaMountOption = /(^|,)(prjquota|pquota)(,|$)/.test(mount.superOptions);
+  const hardDiskQuotaCandidate = linux &&
+    ['ext4', 'xfs'].includes(mount.fsType) &&
+    quotaMountOption;
+  const namespace = linux
+    ? commandProbe('unshare', ['--user', '--map-root-user', '--mount', '--pid', '--fork', '--net', 'true'])
+    : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
+  const netnsDefaultDeny = linux
+    ? commandProbe('unshare', ['--net', '--', 'sh', '-c', '! awk \'$2 == "00000000" { found=1 } END { exit found ? 1 : 0 }\' /proc/net/route'])
+    : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
+  const supervisorPath = '/usr/local/libexec/rz-sandbox-supervisor';
+  const supervisorInstalled = fs.existsSync(supervisorPath) && (() => {
+    try { fs.accessSync(supervisorPath, fs.constants.X_OK); return true; } catch { return false; }
+  })();
+  const cgroupKill = cgroupWritable && fs.existsSync(path.join(cgroupRoot, 'cgroup.kill'));
+  const controls = {
+    linuxKernel: linux,
+    userMountPidNetworkNamespaces: namespace.available,
+    networkNamespaceHasNoDefaultRoute: netnsDefaultDeny.available,
+    cgroupV2ControllersPresent: requiredControllers.every((item) => controllers.includes(item)),
+    delegatedWritableCgroupV2: cgroupDelegated,
+    cgroupKillAvailable: cgroupKill,
+    hardDiskQuotaMountCandidate: hardDiskQuotaCandidate,
+    trustedSupervisorInstalled: supervisorInstalled,
+  };
+  return {
+    generatedAt: new Date().toISOString(),
+    host: { platform: process.platform, release: os.release(), architecture: os.arch() },
+    cgroup: { root: cgroupRoot, controllers, subtreeControl, writable: cgroupWritable },
+    rootFilesystem: mount,
+    probes: { namespaces: namespace, networkNamespace: netnsDefaultDeny },
+    controls,
+    productionReady: false,
+    productionReadyReason: 'Diagnostic probes are not a supervisor. Production admission remains fail-closed until a trusted executor enforces every required control and adversarial tests pass.',
+  };
+}
+
+function main() {
+  const report = collectSandboxCapabilityReport();
+  const outputArg = process.argv.indexOf('--output');
+  if (outputArg >= 0 && process.argv[outputArg + 1]) {
+    fs.writeFileSync(path.resolve(process.argv[outputArg + 1]), JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
+  }
+  process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
