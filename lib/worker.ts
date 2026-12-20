@@ -1,5 +1,4 @@
-import { exec, execFile } from 'child_process';
-import { promisify } from 'util';
+import AdmZip from 'adm-zip';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -10,9 +9,55 @@ import { buildWebProject, findWebProjectRoot } from './web-builder.ts';
 import { syncCapacitorAndroid } from './capacitor-builder.ts';
 import { parseBuildTimeoutMs } from '@workspace/shared';
 import { createUntrustedBuildEnvironment } from './build-environment.ts';
+import { runSandboxCommand } from './sandbox-adapter.ts';
 
-const execAsync = promisify(exec);
-const execFileAsync = promisify(execFile);
+interface SandboxCommandOptions {
+  cwd?: string;
+  timeout?: number;
+  maxBuffer?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+function sandboxWorkspaceRoot(cwd: string): string {
+  return findBuilderStagingRoot(cwd) ?? path.resolve(cwd);
+}
+
+function stringEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+}
+
+async function execAsync(command: string, options: SandboxCommandOptions = {}): Promise<{ stdout: string; stderr: string }> {
+  const cwd = path.resolve(options.cwd ?? process.cwd());
+  const environment = createUntrustedBuildEnvironment(process.env, cwd, options.env);
+  const result = await runSandboxCommand({
+    schemaVersion: 1,
+    command: '/bin/sh',
+    args: ['-lc', command],
+    cwd,
+    workspaceRoot: sandboxWorkspaceRoot(cwd),
+    env: stringEnvironment(environment),
+    timeoutMs: options.timeout ?? BUILD_TIMEOUT_MS,
+    maxOutputBytes: options.maxBuffer ?? 8 * 1024 * 1024,
+    resourceProfile: 'build',
+    networkPolicy: 'dependency-proxy',
+  });
+  return { stdout: result.stdout, stderr: result.stderr };
+}
+
+async function execFileAsync(command: string, args: string[], options: SandboxCommandOptions = {}): Promise<{ stdout: string; stderr: string }> {
+  const cwd = path.resolve(options.cwd ?? process.cwd());
+  const environment = createUntrustedBuildEnvironment(process.env, cwd, options.env);
+  const result = await runSandboxCommand({
+    schemaVersion: 1, command, args, cwd,
+    workspaceRoot: sandboxWorkspaceRoot(cwd),
+    env: stringEnvironment(environment),
+    timeoutMs: options.timeout ?? BUILD_TIMEOUT_MS,
+    maxOutputBytes: options.maxBuffer ?? 8 * 1024 * 1024,
+    resourceProfile: 'build',
+    networkPolicy: 'dependency-proxy',
+  });
+  return { stdout: result.stdout, stderr: result.stderr };
+}
 const BUILD_TIMEOUT_MS = parseBuildTimeoutMs(process.env.BUILD_TIMEOUT_MS);
 
 export interface BuildJobResult {
@@ -410,10 +455,7 @@ export async function validateReactNativeApkNativeRuntime(
   filePath: string,
   hermesEnabled: boolean,
 ): Promise<string[]> {
-  const { stdout } = await execAsync(`unzip -Z1 "${filePath}"`, {
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  const entries = stdout.split(/\r?\n/).filter(Boolean);
+  const entries = new AdmZip(filePath).getEntries().map(entry => entry.entryName);
   const arm64 = (name: string) => entries.includes(`lib/arm64-v8a/${name}`);
 
   const required = hermesEnabled
@@ -435,8 +477,8 @@ async function assertRealApk(filePath: string): Promise<{ size: number; sha256: 
   if (!info.isFile() || info.size <= 0) {
     throw new Error(`APK artifact at ${filePath} is missing or empty`);  }
 
-  const { stdout } = await execAsync(`unzip -Z1 "${filePath}"`, { maxBuffer: 2 * 1024 * 1024 });
-  if (!stdout.split(/\r?\n/).includes('AndroidManifest.xml')) {
+  const entries = new AdmZip(filePath).getEntries().map(entry => entry.entryName);
+  if (!entries.includes('AndroidManifest.xml')) {
     throw new Error(`File at ${filePath} is not a valid APK (no AndroidManifest.xml found)`);
   }
 
