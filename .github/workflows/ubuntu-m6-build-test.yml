@@ -310,12 +310,12 @@ jobs:
       - name: Generate signed provenance attestation for M6 APK
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: artifacts/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk
+          subject-path: artifacts/.workspace/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Generate signed provenance attestation for bare-scaffold APK
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: artifacts/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk
+          subject-path: artifacts/.workspace/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Independently verify signed APK attestations
         shell: bash
@@ -324,8 +324,8 @@ jobs:
         run: |
           set -euo pipefail
           gh attestation verify \
-            artifacts/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk \
+            artifacts/.workspace/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk \
             --repo "$GITHUB_REPOSITORY"
           gh attestation verify \
-            artifacts/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk \
+            artifacts/.workspace/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk \
             --repo "$GITHUB_REPOSITORY"
