@@ -1059,7 +1059,7 @@ export async function executeBuildJob(
       }
 
       logs.push('Injecting Android WebView Wrapper Template...');
-      injectAndroidWrapper(
+      await injectAndroidWrapper(
         projectPath,
         webBuild.outputDir,
         appName || 'GeneratedApp',
