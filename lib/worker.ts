@@ -1191,6 +1191,7 @@ export async function executeBuildJob(
           const generated = await generateReactNativeAndroidScaffold(
             projectPath,
             dependencies['react-native'],
+            createUntrustedBuildEnvironment(process.env, projectPath),
           );
           logs.push(`Generated Android platform with React Native ${generated.reactNativeVersion} / Community CLI ${generated.cliVersion} at ${generated.androidPath}.`);
         } catch (scaffoldError: any) {
