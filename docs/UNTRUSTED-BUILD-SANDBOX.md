@@ -233,3 +233,60 @@ the production Worker host or GitHub Actions runner. It does not authorize
 production builds. Hard disk quota enforcement and cgroup resource enforcement
 remain blocked until the actual deployment environment provides the required
 delegation and quota-capable filesystem.
+
+### Latest privileged capability evidence — CI #744
+
+The latest diagnostic artifact was produced by workflow run
+`50613968685` on exact head
+`5b7855d97c7f974b5e5ffb894820c9454f1d0abd` (artifact
+`17361262511`, SHA-256
+`a4e0fc3212a9fd6054d9d7711404a6e667ab9b017d364f9132955a7f48d9225e`).
+The report records:
+
+- privileged user/mount/PID/network namespace creation: PASS;
+- privileged network namespace with no default route: PASS;
+- behavioral cgroup CPU throttling: PASS;
+- memory OOM enforcement: PASS;
+- PID fork limit enforcement: PASS;
+- process-tree kill using `cgroup.kill` and empty-cgroup verification: PASS;
+- bounded tmpfs byte/inode quota: PASS;
+- bounded loopback ext4 byte/inode quota: PASS;
+- trusted supervisor installed: FAIL;
+- unprivileged namespace creation and writable delegated cgroup: FAIL.
+
+Workflow run #744 completed successfully for the diagnostic and security/unit
+test job. The dependent attestation job was SKIPPED because supervisor
+readiness was false; React Native APK build/provenance and signed attestation
+were therefore not accepted as completed evidence. These are GitHub-hosted
+runner capability observations obtained through privileged probes. They do
+not establish that the production Worker host has these privileges or that a
+trusted supervisor enforces them for uploaded builds.
+
+### Production subprocess inventory — static audit
+
+A static source audit at the same PR head found direct subprocess execution
+still present in the production build call graph:
+
+| Source | Direct execution sites observed | Current issue |
+|---|---:|---|
+| `lib/worker.ts` | 13 | Uses `exec` / `execFile` directly for archive inspection, tool checks, dependency installs, Expo prebuild, Flutter, Gradle and scaffolding |
+| `lib/web-builder.ts` | 2 | Uses `execFileSync` for Bun detection and `execFile` for build commands |
+| `lib/capacitor-builder.ts` | 2 | Uses `execFile` for Capacitor add/sync |
+| `lib/react-native-scaffold.ts` | 2 | Uses `execFile` for React Native scaffolding |
+| `lib/build-engine/src/index.ts` | 1 | Uses `spawn` for build execution |
+| `lib/template.ts` | 2 | Uses Python `execFileSync` and Gradle signing `execSync` |
+
+This is a targeted static inventory, not proof that every indirect or
+platform-specific execution path has been found. The Worker and helper modules
+have not yet been routed through a single trusted Adapter. The production
+upload gate therefore remains fail-closed. Do not remove or weaken it while
+any direct execution path remains.
+
+The next implementation must first define one structured execution contract
+(`argv`, validated working directory, explicit environment, timeout, resource
+profile and bounded output handling), then migrate each production call site
+to it. The privileged supervisor must own namespace creation, cgroup placement,
+filesystem quota setup, network policy, UID drop, process-tree teardown and
+cleanup verification. A shell wrapper that merely launches the existing
+commands is not an acceptable adapter.
+
