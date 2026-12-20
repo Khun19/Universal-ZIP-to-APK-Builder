@@ -194,8 +194,10 @@ the enforcement implementation and acceptance tests are complete.
 The CI workflow now runs `scripts/sandbox-capability-audit.mjs` and uploads
 `rz-sandbox-capability-audit` as a 14-day artifact. It records:
 
-- whether user/mount/PID/network namespaces can be created;
-- whether a new network namespace has no default route;
+- whether user/mount/PID/network namespaces can be created unprivileged and through non-interactive sudo;
+- whether privileged network namespaces have no default route;
+- whether sudo can write the cgroup root;
+- whether a private mount namespace can enforce both tmpfs byte and inode limits (RAM-backed; requires cgroup memory limits);
 - cgroup v2 controllers and whether a writable delegated subtree is available;
 - whether cgroup.kill is available for reliable teardown;
 - root filesystem type and whether project-quota mount options are present;
@@ -206,7 +208,9 @@ The audit is deliberately non-authorizing: `productionReady` is always
 controller check is not itself proof that limits were applied to a running
 build. A quota mount candidate is not proof that a per-build hard quota was
 created and enforced. CI evidence must be inspected before selecting the
-supervisor backend.
+supervisor backend. The audit also tests the privileged sudo path and a
+1 MiB/16-inode tmpfs quota in a private mount namespace; these probes are
+non-authorizing and do not prove the production helper is installed.
 
 ### Initial execution-environment feasibility observation
 
