@@ -71,3 +71,20 @@ test('build environment rejects a symlinked runtime root', () => {
     fs.rmSync(parent, { recursive: true, force: true });
   }
 });
+
+test('untrusted build job cannot mint OIDC tokens or publish attestations', () => {
+  const workflowPath = path.join(process.cwd(), '.github/workflows/ubuntu-m6-build-test.yml');
+  const workflow = fs.readFileSync(workflowPath, 'utf8');
+  const buildJob = workflow.match(/  m6-build-test:\n([\s\S]*?)(?=\n  m6-attest:)/)?.[1];
+  const attestJob = workflow.match(/  m6-attest:\n([\s\S]*)$/)?.[1];
+
+  assert.ok(buildJob, 'untrusted build job must exist');
+  assert.ok(attestJob, 'separate trusted attestation job must exist');
+  assert.match(workflow, /permissions:\n  contents: read\n/);
+  assert.match(buildJob, /permissions:\n      contents: read/);
+  assert.doesNotMatch(buildJob, /id-token:\s*write|attestations:\s*write/);
+  assert.match(attestJob, /needs: m6-build-test/);
+  assert.match(attestJob, /id-token:\s*write/);
+  assert.match(attestJob, /attestations:\s*write/);
+  assert.doesNotMatch(attestJob, /pnpm install|tsx --test|RUN_ANDROID_INTEGRATION/);
+});
