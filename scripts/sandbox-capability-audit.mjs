@@ -56,11 +56,39 @@ export function collectSandboxCapabilityReport() {
   let cgroupWritable = false;
   try { fs.accessSync(cgroupRoot, fs.constants.W_OK); cgroupWritable = true; } catch {}
   const requiredControllers = ['cpu', 'memory', 'pids'];
-  const cgroupDelegated = linux &&
+  const cgroupDelegationCandidate = linux &&
     fs.existsSync(path.join(cgroupRoot, 'cgroup.controllers')) &&
     cgroupWritable &&
     requiredControllers.every((item) => controllers.includes(item)) &&
     requiredControllers.every((item) => subtreeControl.includes(item) || subtreeControl.includes('+' + item));
+  let cgroupDelegated = false;
+  let cgroupLimitWriteReadback = false;
+  let cgroupKillInProbe = false;
+  if (cgroupDelegationCandidate) {
+    let probeDir = null;
+    try {
+      probeDir = fs.mkdtempSync(path.join(cgroupRoot, 'rz-sandbox-probe-'));
+      const limits = [
+        ['cpu.max', '10000 100000'],
+        ['memory.max', '16777216'],
+        ['pids.max', '16'],
+      ];
+      for (const [file, value] of limits) {
+        fs.writeFileSync(path.join(probeDir, file), value);
+        const actual = readText(path.join(probeDir, file));
+        if (actual !== value) throw new Error(file + ' readback mismatch: ' + actual);
+      }
+      cgroupLimitWriteReadback = true;
+      cgroupKillInProbe = fs.existsSync(path.join(probeDir, 'cgroup.kill'));
+      cgroupDelegated = cgroupKillInProbe;
+    } catch {
+      cgroupDelegated = false;
+    } finally {
+      if (probeDir) {
+        try { fs.rmdirSync(probeDir); } catch {}
+      }
+    }
+  }
   const mount = rootMount();
   const quotaMountOption = /(^|,)(prjquota|pquota)(,|$)/.test(mount.superOptions);
   const hardDiskQuotaCandidate = linux &&
@@ -90,7 +118,7 @@ export function collectSandboxCapabilityReport() {
   return {
     generatedAt: new Date().toISOString(),
     host: { platform: process.platform, release: os.release(), architecture: os.arch() },
-    cgroup: { root: cgroupRoot, controllers, subtreeControl, writable: cgroupWritable },
+    cgroup: { root: cgroupRoot, controllers, subtreeControl, writable: cgroupWritable, delegationCandidate: cgroupDelegationCandidate },
     rootFilesystem: mount,
     probes: { namespaces: namespace, networkNamespace: netnsDefaultDeny },
     controls,
