@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { runSandboxCommand } from "../../sandbox-adapter.ts";
+import { createUntrustedBuildEnvironment } from "../../build-environment.ts";
 import type { ProjectAnalysis } from "@workspace/shared";
 export interface BuildRequest { workspace: string; analysis: ProjectAnalysis; onLog: (line: string) => void; timeoutMs?: number; }
 export function commandFor(analysis: ProjectAnalysis): { command: string; args: string[] } {
@@ -8,12 +9,18 @@ export function commandFor(analysis: ProjectAnalysis): { command: string; args: 
 }
 export async function runBuild(request: BuildRequest): Promise<string> {
   const { command, args } = commandFor(request.analysis);
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: request.workspace, env: { ...process.env, CI: "1", npm_config_fund: "false", npm_config_audit: "false" }, stdio: ["ignore", "pipe", "pipe"] });
-    const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`Build timed out after ${request.timeoutMs ?? 900000}ms`)); }, request.timeoutMs ?? 900000);
-    child.stdout.on("data", (chunk: Buffer) => request.onLog(chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => request.onLog(chunk.toString()));
-    child.on("error", (error) => { clearTimeout(timer); reject(error); });
-    child.on("exit", (code) => { clearTimeout(timer); if (code === 0) resolve(request.workspace); else reject(new Error(`Build exited with code ${code}`)); });
+  const timeoutMs = request.timeoutMs ?? 900000;
+  const environment = createUntrustedBuildEnvironment(process.env, request.workspace, {
+    CI: "1", npm_config_fund: "false", npm_config_audit: "false",
   });
+  const result = await runSandboxCommand({
+    schemaVersion: 1, command, args,
+    cwd: request.workspace, workspaceRoot: request.workspace,
+    env: Object.fromEntries(Object.entries(environment).filter((entry) => typeof entry[1] === "string")) as Record<string, string>,
+    timeoutMs, maxOutputBytes: 8 * 1024 * 1024,
+    resourceProfile: "build", networkPolicy: "dependency-proxy",
+  });
+  if (result.stdout) request.onLog(result.stdout);
+  if (result.stderr) request.onLog(result.stderr);
+  return request.workspace;
 }
