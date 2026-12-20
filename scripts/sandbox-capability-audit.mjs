@@ -116,7 +116,7 @@ export function collectSandboxCapabilityReport() {
   // diagnostic only; tmpfs is RAM-backed and is acceptable as a build quota
   // only when paired with a hard cgroup memory limit.
   const boundedTmpfsQuota = linux
-    ? commandProbe('sudo', ['-n', 'unshare', '--mount', '--fork', 'sh', '-c', 'set -eu; d=$(mktemp -d); mount -t tmpfs -o size=1m,nr_inodes=16 tmpfs "$d"; trap "umount \\\"$d\\\"; rmdir \\\"$d\\\"" EXIT; dd if=/dev/zero of="$d/bytes" bs=1M count=2 status=none 2>/dev/null && exit 21 || :; i=0; while [ "$i" -lt 40 ]; do touch "$d/i$i" 2>/dev/null || break; i=$((i+1)); done; [ "$i" -lt 40 ]'])
+    ? commandProbe('sudo', ['-n', 'unshare', '--mount', '--fork', 'sh', '-c', "set -eu; d=$(mktemp -d); mount -t tmpfs -o size=1m,nr_inodes=16 tmpfs \"$d\"; trap 'umount \"$d\"; rmdir \"$d\"' EXIT; if dd if=/dev/zero of=\"$d/bytes\" bs=1M count=2 status=none 2>/dev/null; then exit 21; fi; i=0; while [ \"$i\" -lt 40 ]; do touch \"$d/i$i\" 2>/dev/null || break; i=$((i+1)); done; [ \"$i\" -lt 40 ]"])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   const supervisorPath = '/usr/local/libexec/rz-sandbox-supervisor';
   const supervisorInstalled = fs.existsSync(supervisorPath) && (() => {
