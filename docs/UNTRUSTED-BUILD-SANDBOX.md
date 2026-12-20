@@ -198,7 +198,7 @@ The CI workflow now runs `scripts/sandbox-capability-audit.mjs` and uploads
 - whether privileged network namespaces have no default route;
 - whether sudo can create a child cgroup, write/read back CPU, memory and PID
   limits, and expose cgroup.kill (a permission check alone is not accepted);
-- whether a private mount namespace can enforce both tmpfs byte and inode limits
+- whether a newly created network namespace has no IPv4 default route (the probe treats route presence as failure);\n- whether a private mount namespace can enforce both tmpfs byte and inode limits
   (RAM-backed; requires cgroup memory limits);
 - whether a bounded loopback ext4 filesystem can enforce persistent byte and
   inode exhaustion limits (finite backing image plus bounded inode count);
