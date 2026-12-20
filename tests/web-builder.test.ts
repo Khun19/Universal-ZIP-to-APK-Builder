@@ -10,6 +10,9 @@ import {
   getPwaWorkboxInstallArgs,
   hasInstalledPackage,
   buildWebProject,
+  getInstallArgs,
+  getPwaWorkboxInstallArgs,
+  getPwaLockfileStabilizeArgs,
   patchGeneratedWorkboxTerser,
   findWebBuildOutputDir,
   inspectPwaBuildOutput,
@@ -17,6 +20,24 @@ import {
   sanitizeNpmLockfile,
   verifyGeneratedWorkboxTerserPatch,
 } from '../lib/web-builder.ts';
+
+test('denies lifecycle scripts for every web package manager and PWA helper install', () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'zip2apk-install-policy-'));
+  try {
+    fs.writeFileSync(path.join(projectPath, 'package-lock.json'), '{}');
+    for (const manager of ['pnpm', 'npm', 'yarn', 'bun'] as const) {
+      const args = getInstallArgs(manager, projectPath);
+      assert.ok(args.includes('--ignore-scripts'), `${manager} must disable lifecycle scripts`);
+      assert.ok(!args.includes('--dangerously-allow-all-builds'), `${manager} must not enable all build scripts`);
+    }
+    for (const args of [getPwaWorkboxInstallArgs(), getPwaLockfileStabilizeArgs()]) {
+      assert.ok(args.includes('--ignore-scripts'));
+      assert.ok(!args.includes('--dangerously-allow-all-builds'));
+    }
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
 
 test('removes Replit internal resolved URLs while preserving integrity', () => {
   const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zip2apk-web-builder-'));
