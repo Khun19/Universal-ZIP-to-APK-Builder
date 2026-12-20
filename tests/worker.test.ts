@@ -1,5 +1,6 @@
 import { ensureReactNativeHermesCommand } from '../lib/worker.ts';
 import { createUntrustedBuildEnvironment } from '../lib/build-environment.ts';
+import { assertProductionSandboxAvailable, SandboxUnavailableError, REQUIRED_SANDBOX_CONTROLS } from '../lib/sandbox-adapter.ts';
 import { test } from 'node:test';
 import assert from 'node:assert';
 import {
@@ -558,4 +559,18 @@ test('Does not execute dependency lifecycle scripts during staged npm installati
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Production sandbox admission fails closed until every OS isolation control is enforced', () => {
+  assert.throws(
+    () => assertProductionSandboxAvailable(),
+    (error: unknown) => {
+      assert.ok(error instanceof SandboxUnavailableError);
+      assert.strictEqual(error.code, 'RZ_SANDBOX_UNAVAILABLE');
+      for (const control of REQUIRED_SANDBOX_CONTROLS) {
+        assert.ok(error.message.includes(control), `Missing control in fail-closed reason: ${control}`);
+      }
+      return true;
+    },
+  );
 });
