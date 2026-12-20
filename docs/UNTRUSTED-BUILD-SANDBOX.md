@@ -346,3 +346,11 @@ only production child-process launch remaining is the fixed supervisor
 invocation inside `lib/sandbox-adapter.ts`. Test fixtures and trusted
 maintenance scripts are audited separately from production upload execution.
 
+The adapter additionally requires the helper to be root-owned, setuid-root,
+non-writable by group/other, and not executable by world users. Before each
+command it runs `self-test --json` and requires all controls, including a
+separate `controlledRegistryProxy` result, to be true. The CI readiness
+checker enforces the same file-mode and control contract. This is intentionally
+stricter than merely checking that a helper file exists. The helper is not
+currently installed, so the production gate remains closed.
+
