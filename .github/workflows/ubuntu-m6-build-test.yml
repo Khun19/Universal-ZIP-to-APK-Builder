@@ -8,9 +8,11 @@ on:
       - feat/main-m2-m6-framework-integration
       - main
       - security/m6-signed-attestation-hardening
+      - security/m6-dependency-script-isolation
   pull_request:
     branches:
       - main
+      - security/m6-signed-attestation-hardening
   workflow_dispatch:
 
 permissions:
@@ -280,6 +282,8 @@ jobs:
 
       - name: Independently verify signed APK attestations
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh --version
