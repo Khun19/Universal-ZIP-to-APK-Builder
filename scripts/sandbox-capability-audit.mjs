@@ -12,6 +12,13 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+export function hasDefaultRoute(routeTableText) {
+  return routeTableText.split('\\n').slice(1).some((line) => {
+    const columns = line.trim().split(/\\s+/);
+    return columns.length > 1 && columns[1] === '00000000';
+  });
+}
+
 export function commandProbe(command, args, timeout = 5000) {
   const result = spawnSync(command, args, {
     encoding: 'utf8',
@@ -115,7 +122,7 @@ export function collectSandboxCapabilityReport() {
   // A permission check is insufficient: create a real child cgroup, write/read
   // all three controller limits, and verify cgroup.kill before cleanup.
   const privilegedCgroupLimitEnforcement = linux
-    ? commandProbe('sudo', ['-n', 'sh', '-c', 'set -eu; d=/sys/fs/cgroup/rz-sandbox-probe-$; mkdir "$d"; trap \'rmdir "$d" 2>/dev/null || true\' EXIT; printf "10000 100000" > "$d/cpu.max"; printf "16777216" > "$d/memory.max"; printf "16" > "$d/pids.max"; test "$(cat "$d/cpu.max")" = "10000 100000"; test "$(cat "$d/memory.max")" = "16777216"; test "$(cat "$d/pids.max")" = "16"; test -e "$d/cgroup.kill"'])
+    ? commandProbe('sudo', ['-n', 'sh', '-c', 'set -eu; d=/sys/fs/cgroup/rz-sandbox-probe-$(date +%s%N); mkdir "$d"; trap \'rmdir "$d" 2>/dev/null || true\' EXIT; printf "10000 100000" > "$d/cpu.max"; printf "16777216" > "$d/memory.max"; printf "16" > "$d/pids.max"; test "$(cat "$d/cpu.max")" = "10000 100000"; test "$(cat "$d/memory.max")" = "16777216"; test "$(cat "$d/pids.max")" = "16"; test -e "$d/cgroup.kill"'])
     : { available: false, status: null, error: 'non-linux', stdout: '', stderr: '' };
   // Test a real bounded filesystem in a private mount namespace. This is
   // diagnostic only; tmpfs is RAM-backed and is acceptable as a build quota
@@ -133,7 +140,7 @@ export function collectSandboxCapabilityReport() {
   const supervisorInstalled = fs.existsSync(supervisorPath) && (() => {
     try { fs.accessSync(supervisorPath, fs.constants.X_OK); return true; } catch { return false; }
   })();
-  const cgroupKill = cgroupWritable && fs.existsSync(path.join(cgroupRoot, 'cgroup.kill'));
+  const cgroupKill = privilegedCgroupLimitEnforcement.available;
   const controls = {
     linuxKernel: linux,
     userMountPidNetworkNamespaces: namespace.available,
