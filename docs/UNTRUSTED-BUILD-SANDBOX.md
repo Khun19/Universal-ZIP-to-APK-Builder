@@ -433,10 +433,15 @@ A source review of the current adapter and readiness checker identified addition
 requirements that must be resolved before a privileged supervisor can be accepted.
 These are review findings, not evidence that the controls are implemented.
 
-1. **Manifest validation parity:** the JSON Schema rejects environment variable
-   names containing `PROXY`, but the TypeScript adapter's runtime validator does
-   not currently reject `PROXY`. The implementation and schema must share one
-   authoritative validation contract, with regression tests proving parity.
+1. **Environment override filtering:** the structured request validator
+   already rejects environment keys containing `PROXY`, matching the JSON
+   Schema. However, the separate `createUntrustedBuildEnvironment()` override
+   filter omitted `PROXY`, allowing a caller-supplied proxy override to survive
+   that helper. The override filter now rejects proxy-like keys, and the
+   regression test supplies an `HTTPS_PROXY` override and verifies it is
+   removed. Full schema/runtime parity (including size limits, unknown fields
+   and duplicate JSON keys at the broker boundary) remains a separate
+   requirement.
 2. **Path resolution at the privilege boundary:** lexical containment of
    `cwd` under `workspaceRoot` is not sufficient when symlinks or mount
    changes are possible. The supervisor must resolve and validate workspace
