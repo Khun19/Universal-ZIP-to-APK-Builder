@@ -89,6 +89,35 @@ test('adds a mirror independently to every Gradle repository scope', () => {
   }
 });
 
+test('does not duplicate a trusted mirror in a multiline nested repository block', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-multiline-mirror-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        'pluginManagement {',
+        '  repositories {',
+        '    google()',
+        '    maven {',
+        '      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")',
+        '    }',
+        '    gradlePluginPortal()',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.strictEqual(
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+      1,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('spoofed mirror text does not suppress trusted mirror insertion', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-spoofed-mirror-'));
   try {

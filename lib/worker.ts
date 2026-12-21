@@ -766,6 +766,83 @@ export function hasGoogleMavenCentralMirror(content: string): boolean {
 }
 
 /**
+ * Inspect one Gradle repositories block, balancing nested braces while
+ * ignoring braces inside quoted strings and comments.
+ */
+function repositoryBlockHasGoogleMavenCentralMirror(content: string, openingBrace: number): boolean {
+  let depth = 1;
+  let quote = '';
+  let tripleQuoted = false;
+  let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
+
+  for (let index = openingBrace + 1; index < content.length; index += 1) {
+    const current = content[index];
+    const next = content[index + 1];
+
+    if (lineComment) {
+      if (current === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (current === '*' && next === '/') {
+        blockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (tripleQuoted) {
+        if (content.slice(index, index + 3) === quote.repeat(3)) {
+          quote = '';
+          tripleQuoted = false;
+          index += 2;
+        }
+      } else if (escaped) {
+        escaped = false;
+      } else if (current === '\\') {
+        escaped = true;
+      } else if (current === quote) {
+        quote = '';
+      }
+      continue;
+    }
+
+    if (current === '/' && next === '/') {
+      lineComment = true;
+      index += 1;
+      continue;
+    }
+    if (current === '/' && next === '*') {
+      blockComment = true;
+      index += 1;
+      continue;
+    }
+    if ((current === "'" || current === '"') && content.slice(index, index + 3) === current.repeat(3)) {
+      quote = current;
+      tripleQuoted = true;
+      index += 2;
+      continue;
+    }
+    if (current === "'" || current === '"') {
+      quote = current;
+      continue;
+    }
+    if (current === '{') depth += 1;
+    if (current === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return hasGoogleMavenCentralMirror(content.slice(openingBrace + 1, index));
+      }
+    }
+  }
+
+  // An unterminated block is not trusted as evidence that the mirror exists.
+  return false;
+}
+
+/**
  * Insert a trusted Maven Central mirror before existing repositories in the
  * generated Android Gradle project. This runs before Gradle evaluates
  * settings.gradle(.kts), so settings-plugin transitive dependencies can use it.
@@ -787,14 +864,14 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
     const repository = kotlinDsl
       ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
       : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
-    // A settings file can contain multiple independent repository scopes
-    // (notably pluginManagement and dependencyResolutionManagement). Do not
-    // let a mirror in one scope suppress insertion into the others.
-    const next = content.replace(/\brepositories\s*\{/g, (match, offset: number) => {
-      const firstLine = content.slice(offset + match.length).match(/^\s*([^\r\n]*)/)?.[1] ?? '';
-      return hasGoogleMavenCentralMirror(firstLine)
+    // Each repository scope is independent. Inspect its complete balanced
+    // block so multiline declarations and nested maven { } blocks remain
+    // idempotent without allowing a mirror in another scope to suppress it.
+    const next = content.replace(/\\brepositories\\s*\\{/g, (match, offset: number) => {
+      const openingBrace = offset + match.length - 1;
+      return repositoryBlockHasGoogleMavenCentralMirror(content, openingBrace)
         ? match
-        : match + '\n        ' + repository;
+        : match + '\\n        ' + repository;
     });
     if (next !== content) {
       fs.writeFileSync(filePath, next);
