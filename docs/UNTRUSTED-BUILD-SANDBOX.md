@@ -488,3 +488,165 @@ Production admission remains fail-closed until these requirements are
 implemented and independently evidenced on the actual worker host. GitHub-hosted
 diagnostic capability probes and a self-test response alone do not satisfy
 production acceptance.
+
+## Sandbox Supervisor Protocol v1 — design contract (not implemented)
+
+This section defines the required protocol boundary for a future trusted
+supervisor. It is a design specification only. It does not authorize production
+execution, install a helper, or change the fail-closed admission gate.
+
+### 1. Trust architecture
+
+The preferred deployment is a small, separately provisioned privileged broker
+with a narrow local IPC endpoint and an unprivileged per-build supervisor.
+Uploaded project code must never execute in the broker's privilege domain.
+The broker owns only the privileged setup/teardown operations: create isolated
+namespaces, create and configure the per-build cgroup, provision a bounded
+workspace filesystem, apply network policy, drop privileges, terminate the
+cgroup and verify cleanup.
+
+The broker endpoint must authenticate the calling worker using OS peer
+credentials and an installation-specific policy. It must reject arbitrary
+callers, replayed requests and cross-tenant identifiers. The worker-to-broker
+channel must be local-only and unavailable inside the build namespace. No
+network-facing control endpoint is permitted.
+
+A setuid-root executable is not the default design. If implementation
+constraints require one, it needs a separate threat model, minimal audited
+privileged code, compiler/build provenance, hardening flags, atomic trusted
+installation and an independent security review before use.
+
+### 2. Request contract
+
+The worker submits one bounded UTF-8 JSON request. The protocol version is
+explicit and unknown fields are rejected (no silent privilege-affecting
+defaults). The request contains:
+
+- `protocolVersion: 1`;
+- a unique, unpredictable `requestId` and a worker-issued
+  `tenantBuildId` used only for correlation, never as a filesystem path;
+- `command` and `args[]` as executable plus argv (no implicit shell);
+- `workspaceRoot` and `cwd`, resolved by the broker using directory file
+  descriptors and no-follow semantics;
+- explicit environment key/value pairs, validated against a shared schema and
+  a strict allowlist; credential, proxy, loader-injection and runtime-control
+  variables are denied;
+- `timeoutMs`, `maxOutputBytes`, a named resource profile and a network
+  policy (`deny` or an explicitly configured dependency proxy);
+- an optional immutable toolchain profile identifier resolved by trusted host
+  configuration, not by uploaded project input.
+
+Hard upper bounds are imposed by the broker regardless of caller-supplied
+values. The broker rejects oversized manifests, duplicate JSON keys, invalid
+UTF-8, NUL bytes, unknown fields, unsupported protocol versions, invalid
+identifiers, non-absolute paths, symlink traversal and workspace identity
+changes. The broker does not accept caller-supplied host paths for cgroups,
+mounts, namespaces, sockets, proxy endpoints or privileged configuration.
+
+### 3. Transport and output channels
+
+The adapter must use a local authenticated IPC transport to the broker. The
+current direct `spawn(SUPERVISOR_PATH, ...)` implementation is a compatibility
+placeholder and is not the accepted production transport.
+
+The protocol separates build output from control evidence:
+- stdout and stderr carry only bounded build-process output;
+- a dedicated control channel carries exactly one bounded terminal response;
+- EOF, malformed response, duplicate terminal response, missing response or
+  unexpected channel closure is a protocol failure;
+- output truncation is explicit and never silently treated as complete output.
+
+The terminal response contains `protocolVersion`, `requestId`,
+`supervisorBuildId`, `status`, `exitCode` (nullable where unavailable),
+`timedOut`, `outputTruncated`, `cleanup`, `effectiveIdentity`,
+`enforcement` and `evidenceDigest`.
+
+`cleanup` must include `attempted`, `complete`, `cgroupEmpty`,
+`mountsDetached`, `networkNamespaceReleased` and a bounded list of
+cleanup failures. `complete=true` is valid only when all applicable
+postconditions were independently checked. A supervisor process exit alone
+is not cleanup evidence.
+
+`effectiveIdentity` records the unprivileged build UID/GID and namespace
+identities. `enforcement` records effective cgroup limits, filesystem quota
+backend and limits, and active egress policy/proxy identity. It must describe
+the actual build execution, not merely configured intent.
+
+The adapter returns a successful command result only when the terminal
+response is valid, the request ID matches, cleanup is complete, the cgroup is
+empty, all required enforcement fields match the approved profile, and the
+supervisor exit status is consistent with the reported build status. Otherwise
+it returns a fail-closed sandbox error and marks the worker slot quarantined.
+The current TypeScript result type does not carry this evidence and must be
+extended before this protocol can be implemented.
+
+### 4. Lifecycle and failure semantics
+
+The broker owns the full lifecycle:
+
+1. Authenticate and validate the request.
+2. Allocate a unique build slot and immutable workspace identity.
+3. Create namespaces, cgroup and bounded filesystem; apply egress policy.
+4. Place the build process in the cgroup before untrusted code can execute.
+5. Drop to a dedicated unprivileged UID/GID and execute argv directly.
+6. Enforce CPU, memory, PID, disk bytes, inode, output and wall-clock limits.
+7. On every terminal path, kill remaining processes, verify the cgroup is
+   empty, detach mounts, release network state and remove ephemeral secrets.
+8. Emit the terminal response only after cleanup verification.
+
+Timeout, output overflow, worker disconnect, broker crash, malformed response,
+cleanup failure or inability to prove any required control must fail closed.
+If cleanup cannot be verified, the slot/host is quarantined and no subsequent
+untrusted build is scheduled there until an external trusted health/recovery
+operation proves it safe. The adapter must not attempt to kill only the broker
+process and assume the build process tree is gone.
+
+### 5. Self-test contract
+
+`self-test --json` must be a non-mutating diagnostic over the installed
+supervisor build and the exact execution backend. It must not run uploaded
+input, change host policy, or report a control as true based only on a config
+file or capability bit.
+
+The report must include protocol and report schema versions, supervisor build
+identity and integrity digest, kernel/runtime identity, broker version,
+effective privilege model, namespace backend, cgroup backend, quota filesystem
+backend, network policy backend, and a digest of signed/retained behavioral
+test evidence. Each mandatory control is true only if a recent behavioral
+probe on the same active backend verifies enforcement and teardown. Evidence
+expiry or backend/configuration drift makes readiness false.
+
+Self-test is necessary but not sufficient: production admission also requires
+independent deployment attestation and the adversarial acceptance suite listed
+above on the actual worker host.
+
+### 6. Required adapter changes before protocol implementation
+
+- Replace the direct fixed-path helper invocation with the authenticated broker
+  transport selected by trusted host provisioning.
+- Add a dedicated control-response channel and strict bounded decoder.
+- Extend result types with status, timeout, output truncation, cleanup,
+  effective identity, enforcement evidence and evidence digest.
+- Make success conditional on verified cleanup and enforcement, not only
+  supervisor process exit code.
+- Quarantine the worker slot on ambiguous termination or cleanup failure.
+- Share one generated/authoritative request schema between TypeScript runtime
+  validation, broker validation and test fixtures; reject unknown fields and
+  duplicate JSON keys.
+- Remove implicit shell execution from all production command requests. Every
+  build operation must use direct executable/argv or an explicitly reviewed
+  fixed tool wrapper inside the isolated environment.
+
+### 7. Protocol acceptance gate
+
+Protocol v1 is not accepted until tests cover valid round trips; malformed,
+oversized and replayed requests; peer-authentication failures; duplicate and
+missing control responses; stdout/stderr floods; timeouts; broker and worker
+crashes; cleanup failure; cgroup non-empty state; mount detach failure; network
+policy bypass; cross-tenant workspace access; and evidence/profile mismatch.
+Tests must prove that every failure leaves the production admission gate
+closed and quarantines any worker slot whose cleanup cannot be verified.
+
+No production supervisor implementation, setuid helper, privileged host
+configuration or production admission change is included in this documentation
+milestone.
