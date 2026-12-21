@@ -871,7 +871,7 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
       const openingBrace = offset + match.length - 1;
       return repositoryBlockHasGoogleMavenCentralMirror(content, openingBrace)
         ? match
-        : match + '\\n        ' + repository;
+        : match + '\n        ' + repository;
     });
     if (next !== content) {
       fs.writeFileSync(filePath, next);
