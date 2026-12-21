@@ -300,7 +300,7 @@ export function createUntrustedBuildEnvironment(
 
   // Never permit callers to reintroduce credential-like variables via overrides.
   for (const key of Object.keys(environment)) {
-    if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|AUTH)/i.test(key)) {
+    if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|AUTH|PROXY)/i.test(key)) {
       delete environment[key];
     }
   }
