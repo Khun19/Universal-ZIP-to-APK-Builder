@@ -285,7 +285,7 @@ export function createUntrustedBuildEnvironment(
     if (value !== undefined) environment[key] = value;
   }
 
-  Object.assign(environment, {
+  const managedEnvironment = {
     HOME: directories.home,
     USERPROFILE: directories.home,
     TMPDIR: directories.tmp,
@@ -296,7 +296,17 @@ export function createUntrustedBuildEnvironment(
     npm_config_cache: directories.npm,
     PUB_CACHE: directories.pub,
     CI: 'true',
-  }, overrides);
+  };
+  Object.assign(environment, managedEnvironment, overrides);
+
+  // Overrides may add non-managed build flags, but cannot replace the
+  // selected toolchain or per-project runtime/cache locations.
+  for (const key of UNTRUSTED_BUILD_ENV_KEYS) {
+    const value = sourceEnv[key];
+    if (value === undefined) delete environment[key];
+    else environment[key] = value;
+  }
+  Object.assign(environment, managedEnvironment);
 
   // Never permit callers to reintroduce credential-like variables via overrides.
   for (const key of Object.keys(environment)) {
