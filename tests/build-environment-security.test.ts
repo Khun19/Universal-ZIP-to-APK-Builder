@@ -25,11 +25,26 @@ test('untrusted build environment strips host credentials and uses private proje
     }, projectPath, {
       EXTRA_TOKEN: 'must-not-survive',
       HTTPS_PROXY: 'https://override-user:override-password@proxy.invalid',
+      PATH: '/attacker/bin',
+      HOME: '/host/home',
+      TMPDIR: '/host/tmp',
+      GRADLE_USER_HOME: '/host/gradle',
+      ANDROID_USER_HOME: '/host/android',
+      npm_config_cache: '/host/npm',
+      PUB_CACHE: '/host/pub',
+      CI: 'false',
     });
 
     assert.equal(env.PATH, '/usr/bin');
     assert.equal(env.JAVA_HOME, '/opt/jdk');
     assert.equal(env.ANDROID_HOME, '/opt/android-sdk');
+    assert.equal(env.HOME, path.join(projectPath, '.rz-build-runtime', 'home'));
+    assert.equal(env.TMPDIR, path.join(projectPath, '.rz-build-runtime', 'tmp'));
+    assert.equal(env.GRADLE_USER_HOME, path.join(projectPath, '.rz-build-runtime', 'gradle'));
+    assert.equal(env.ANDROID_USER_HOME, path.join(projectPath, '.rz-build-runtime', 'android'));
+    assert.equal(env.npm_config_cache, path.join(projectPath, '.rz-build-runtime', 'npm'));
+    assert.equal(env.PUB_CACHE, path.join(projectPath, '.rz-build-runtime', 'pub'));
+    assert.equal(env.CI, 'true');
     for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'AWS_SECRET_ACCESS_KEY',
       'GOOGLE_APPLICATION_CREDENTIALS', 'HTTPS_PROXY', 'HOST_CUSTOM_SECRET', 'EXTRA_TOKEN']) {
       assert.equal(env[key], undefined, `${key} must not enter the untrusted build environment`);
