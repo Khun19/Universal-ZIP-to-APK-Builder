@@ -426,3 +426,65 @@ worker tests 40/40 PASS, and provenance tests 8/8 PASS. The production
 readiness enforcement step failed as expected and the dependent attestation
 job was skipped. No APK was produced by this run. Workflow:
 https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/50697237390
+
+### Supervisor adapter contract review — follow-up blockers
+
+A source review of the current adapter and readiness checker identified additional
+requirements that must be resolved before a privileged supervisor can be accepted.
+These are review findings, not evidence that the controls are implemented.
+
+1. **Manifest validation parity:** the JSON Schema rejects environment variable
+   names containing `PROXY`, but the TypeScript adapter's runtime validator does
+   not currently reject `PROXY`. The implementation and schema must share one
+   authoritative validation contract, with regression tests proving parity.
+2. **Path resolution at the privilege boundary:** lexical containment of
+   `cwd` under `workspaceRoot` is not sufficient when symlinks or mount
+   changes are possible. The supervisor must resolve and validate workspace
+   identity using directory file descriptors / no-follow semantics, reject
+   symlink escapes, and prevent time-of-check/time-of-use replacement before
+   entering the build namespace.
+3. **Supervisor executable trust:** root ownership, mode bits and a successful
+   self-test are necessary but not sufficient trust evidence. Installation
+   must be performed by a trusted host provisioning mechanism; the deployed
+   executable must have an independently verified package/build identity and
+   integrity, and updates must be atomic with rollback protection. The
+   self-test must not itself execute untrusted input or mutate host state.
+4. **Cleanup proof:** the adapter currently kills the supervisor process on
+   timeout/output overflow and explicitly reports cleanup as unverified. A
+   production supervisor must own the build process tree in a killable cgroup,
+   perform teardown on every exit path, and return a verifiable cleanup result.
+   If the supervisor is killed or cleanup cannot be proven, the worker must
+   quarantine the host/slot and must not admit another build there.
+5. **Control evidence semantics:** each `self-test` control must be backed by
+   behavioral tests of the active execution path, not configuration presence
+   or a self-reported boolean alone. The report should identify the tested
+   supervisor build, kernel/runtime, effective UID/GID, cgroup and filesystem
+   backends, network policy backend, and test evidence digest.
+6. **Privilege model:** the proposed setuid-root executable requires a
+   documented threat model and minimal privileged code surface. Prefer a
+   dedicated privileged broker/service with a narrow authenticated local IPC
+   protocol and an unprivileged build supervisor where feasible. Do not ship a
+   setuid helper until privilege-boundary review and adversarial tests pass.
+
+#### Required acceptance tests before production admission
+
+- Schema/runtime validator parity, including credential, proxy, malformed
+  Unicode/NUL, oversized manifest and unknown-field cases.
+- Symlink, mount replacement, workspace path race and cross-build workspace
+  isolation tests.
+- Helper integrity, unauthorized replacement, unsafe parent directory,
+  downgrade and atomic-update tests.
+- Escape attempts across user, mount, PID and network namespaces.
+- Default-deny egress tests for direct IP, DNS, IPv6, UDP, loopback, metadata
+  endpoints and proxy bypass; dependency access only through the approved proxy.
+- Behavioral CPU, memory, disk bytes, inode, PID and wall-clock limit tests.
+- Process-tree teardown on success, failure, timeout, output overflow,
+  supervisor crash and worker termination, with empty-cgroup verification.
+- Host credential, environment, filesystem, socket and metadata-service
+  isolation tests.
+- Repeated multi-tenant runs proving no cross-build state or artifact leakage.
+
+Production admission remains fail-closed until these requirements are
+implemented and independently evidenced on the actual worker host. GitHub-hosted
+diagnostic capability probes and a self-test response alone do not satisfy
+production acceptance.
