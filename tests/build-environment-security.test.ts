@@ -23,7 +23,10 @@ test('untrusted build environment strips host credentials and uses private proje
       GOOGLE_APPLICATION_CREDENTIALS: '/host/credentials.json',
       HTTPS_PROXY: 'https://user:password@proxy.invalid',
       HOST_CUSTOM_SECRET: 'canary-custom',
-    }, projectPath, { EXTRA_TOKEN: 'must-not-survive' });
+    }, projectPath, {
+      EXTRA_TOKEN: 'must-not-survive',
+      HTTPS_PROXY: 'https://override-user:override-password@proxy.invalid',
+    });
 
     assert.equal(env.PATH, '/usr/bin');
     assert.equal(env.JAVA_HOME, '/opt/jdk');
