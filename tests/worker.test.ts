@@ -42,7 +42,7 @@ test('Build subprocess environment strips credentials and isolates user caches',
     });
 
     assert.strictEqual(env.PATH, '/usr/bin');
-    assert.strictEqual(env.JAVA_HOME, '/opt/jdk-17');
+    assert.strictEqual(env.JAVA_HOME, '/opt/jdk'); // Caller overrides cannot replace the selected toolchain.
     assert.strictEqual(env.ANDROID_HOME, '/opt/android-sdk');
     assert.strictEqual(env.GITHUB_TOKEN, undefined);
     assert.strictEqual(env.GH_TOKEN, undefined);
