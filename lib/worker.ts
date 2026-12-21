@@ -867,7 +867,7 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
     // Each repository scope is independent. Inspect its complete balanced
     // block so multiline declarations and nested maven { } blocks remain
     // idempotent without allowing a mirror in another scope to suppress it.
-    const next = content.replace(/\\brepositories\\s*\\{/g, (match, offset: number) => {
+    const next = content.replace(/\brepositories\s*\{/g, (match, offset: number) => {
       const openingBrace = offset + match.length - 1;
       return repositoryBlockHasGoogleMavenCentralMirror(content, openingBrace)
         ? match
