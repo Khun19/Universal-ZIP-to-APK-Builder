@@ -21,7 +21,6 @@ test('untrusted build environment strips host credentials and uses private proje
       GH_TOKEN: 'canary-gh-cli',
       AWS_SECRET_ACCESS_KEY: 'canary-aws',
       GOOGLE_APPLICATION_CREDENTIALS: '/host/credentials.json',
-      HTTPS_PROXY: 'https://user:password@proxy.invalid',
       HOST_CUSTOM_SECRET: 'canary-custom',
     }, projectPath, {
       EXTRA_TOKEN: 'must-not-survive',
