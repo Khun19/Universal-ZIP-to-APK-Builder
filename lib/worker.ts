@@ -1130,7 +1130,8 @@ export async function executeBuildJob(
         `Installing React Native dependencies from ${installPlan.cwd}: ${installPlan.command}`,
       );
       try {
-        const [installExecutable, ...installArgs] = installPlan.command.trim().split(/\\s+/);\n        const installResult = await execFileAsync(installExecutable, installArgs, {
+        const [installExecutable, ...installArgs] = installPlan.command.trim().split(/\s+/);
+        const installResult = await execFileAsync(installExecutable, installArgs, {
           cwd: installPlan.cwd,
           timeout: BUILD_TIMEOUT_MS,
           env: createUntrustedBuildEnvironment(process.env, projectPath),
