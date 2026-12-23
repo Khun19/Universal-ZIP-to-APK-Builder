@@ -748,7 +748,7 @@ exec "$REAL_CMAKE" "\${args[@]}"
  * Uploaded Gradle files are untrusted; a hostname-looking substring in a
  * path or attacker-controlled hostname must never suppress trusted insertion.
  */
-type GradleToken = { kind: 'identifier' | 'string' | 'punctuation'; value: string };
+type GradleToken = { kind: 'identifier' | 'string' | 'punctuation'; value: string; start: number; end: number };
 
 /**
  * Tokenize the Gradle/Groovy surface needed for repository inspection.
@@ -779,6 +779,7 @@ function tokenizeGradle(content: string): GradleToken[] {
       continue;
     }
     if (current === "'" || current === '"') {
+      const tokenStart = index;
       const quote = current;
       const triple = content.slice(index, index + 3) === quote.repeat(3);
       index += triple ? 3 : 1;
@@ -800,18 +801,18 @@ function tokenizeGradle(content: string): GradleToken[] {
           index += 1;
         }
       }
-      tokens.push({ kind: 'string', value });
+      tokens.push({ kind: 'string', value, start: tokenStart, end: index });
       continue;
     }
     if (/[A-Za-z_$]/.test(current)) {
       const tokenStart = index;
       index += 1;
       while (index < content.length && /[A-Za-z0-9_$]/.test(content[index])) index += 1;
-      tokens.push({ kind: 'identifier', value: content.slice(tokenStart, index) });
+      tokens.push({ kind: 'identifier', value: content.slice(tokenStart, index), start: tokenStart, end: index });
       continue;
     }
 
-    tokens.push({ kind: 'punctuation', value: current });
+    tokens.push({ kind: 'punctuation', value: current, start: index, end: index + 1 });
     index += 1;
   }
 
@@ -875,86 +876,51 @@ export function hasGoogleMavenCentralMirror(content: string): boolean {
 }
 
 /**
- * Inspect one Gradle repositories block, balancing nested braces while
- * ignoring braces inside quoted strings and comments.
+ * Find executable repositories { ... } blocks. Token positions come from the
+ * comment/string-aware lexer, so commented examples and string contents are
+ * never considered insertion targets. Nested project scopes are all retained.
  */
-function repositoryBlockHasGoogleMavenCentralMirror(content: string, openingBrace: number): boolean {
-  let depth = 1;
-  let quote = '';
-  let tripleQuoted = false;
-  let escaped = false;
-  let lineComment = false;
-  let blockComment = false;
+function findGradleRepositoryBlocks(content: string): Array<{
+  openingEnd: number;
+  bodyStart: number;
+  bodyEnd: number;
+}> {
+  const tokens = tokenizeGradle(content);
+  const blocks: Array<{ openingEnd: number; bodyStart: number; bodyEnd: number }> = [];
 
-  for (let index = openingBrace + 1; index < content.length; index += 1) {
-    const current = content[index];
-    const next = content[index + 1];
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    const name = tokens[index];
+    const opening = tokens[index + 1];
+    if (
+      name.kind !== 'identifier' ||
+      name.value !== 'repositories' ||
+      opening.value !== '{'
+    ) continue;
 
-    if (lineComment) {
-      if (current === '\n') lineComment = false;
-      continue;
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
     }
-    if (blockComment) {
-      if (current === '*' && next === '/') {
-        blockComment = false;
-        index += 1;
-      }
-      continue;
-    }
-    if (quote) {
-      if (tripleQuoted) {
-        if (content.slice(index, index + 3) === quote.repeat(3)) {
-          quote = '';
-          tripleQuoted = false;
-          index += 2;
-        }
-      } else if (escaped) {
-        escaped = false;
-      } else if (current === '\\') {
-        escaped = true;
-      } else if (current === quote) {
-        quote = '';
-      }
-      continue;
-    }
+    if (depth !== 0) continue;
 
-    if (current === '/' && next === '/') {
-      lineComment = true;
-      index += 1;
-      continue;
-    }
-    if (current === '/' && next === '*') {
-      blockComment = true;
-      index += 1;
-      continue;
-    }
-    if ((current === "'" || current === '"') && content.slice(index, index + 3) === current.repeat(3)) {
-      quote = current;
-      tripleQuoted = true;
-      index += 2;
-      continue;
-    }
-    if (current === "'" || current === '"') {
-      quote = current;
-      continue;
-    }
-    if (current === '{') depth += 1;
-    if (current === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return hasGoogleMavenCentralMirror(content.slice(openingBrace + 1, index));
-      }
-    }
+    const closing = tokens[end - 1];
+    blocks.push({
+      openingEnd: opening.end,
+      bodyStart: opening.end,
+      bodyEnd: closing.start,
+    });
+    index += 1;
   }
 
-  // An unterminated block is not trusted as evidence that the mirror exists.
-  return false;
+  return blocks;
 }
 
 /**
  * Insert a trusted Maven Central mirror before existing repositories in the
- * generated Android Gradle project. This runs before Gradle evaluates
- * settings.gradle(.kts), so settings-plugin transitive dependencies can use it.
+ * generated Android Gradle project. Only executable, balanced repository
+ * blocks are edited; comments and strings are ignored by the lexer.
  */
 export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
   const files = [
@@ -973,15 +939,16 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
     const repository = kotlinDsl
       ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
       : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
-    // Each repository scope is independent. Inspect its complete balanced
-    // block so multiline declarations and nested maven { } blocks remain
-    // idempotent without allowing a mirror in another scope to suppress it.
-    const next = content.replace(/\brepositories\s*\{/g, (match, offset: number) => {
-      const openingBrace = offset + match.length - 1;
-      return repositoryBlockHasGoogleMavenCentralMirror(content, openingBrace)
-        ? match
-        : match + '\n        ' + repository;
-    });
+
+    const insertions = findGradleRepositoryBlocks(content)
+      .filter((block) => !hasGoogleMavenCentralMirror(content.slice(block.bodyStart, block.bodyEnd)))
+      .map((block) => block.openingEnd)
+      .sort((left, right) => right - left);
+
+    let next = content;
+    for (const position of insertions) {
+      next = next.slice(0, position) + '\n        ' + repository + next.slice(position);
+    }
     if (next !== content) {
       fs.writeFileSync(filePath, next);
       updated = true;
