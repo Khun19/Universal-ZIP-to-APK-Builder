@@ -118,6 +118,67 @@ test('does not duplicate a trusted mirror in a multiline nested repository block
   }
 });
 
+
+test('comments and unrelated strings cannot spoof an existing Maven Central mirror', () => {
+  const fixtures = [
+    {
+      name: 'line comment',
+      content: [
+        'repositories {',
+        '  // https://maven-central.storage-download.googleapis.com/maven2/',
+        '  mavenCentral()',
+        '}',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'block comment',
+      content: [
+        'repositories {',
+        '  /* https://maven-central.storage-download.googleapis.com/maven2/ */',
+        '  mavenCentral()',
+        '}',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'unrelated string literal',
+      content: [
+        'repositories {',
+        '  def documentationUrl = "https://maven-central.storage-download.googleapis.com/maven2/"',
+        '  mavenCentral()',
+        '}',
+        '',
+      ].join('\n'),
+    },
+  ];
+
+  for (const fixture of fixtures) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-mirror-spoof-'));
+    try {
+      fs.writeFileSync(path.join(root, 'settings.gradle'), fixture.content);
+      assert.strictEqual(
+        ensureMavenCentralMirror(root),
+        true,
+        fixture.name + ' must not suppress trusted mirror insertion',
+      );
+      const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+      assert.strictEqual(
+        (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+        2,
+        fixture.name + ' should retain the spoof and add one real declaration',
+      );
+      assert.strictEqual(
+        ensureMavenCentralMirror(root),
+        false,
+        fixture.name + ' should remain idempotent after insertion',
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('spoofed mirror text does not suppress trusted mirror insertion', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-spoofed-mirror-'));
   try {
