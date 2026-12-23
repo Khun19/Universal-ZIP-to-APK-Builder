@@ -260,7 +260,7 @@ test('handles multiline and nested executable repository scopes independently', 
   }
 });
 
-test('nested repository mirrors do not satisfy their parent repository scope', () => {
+test('nested project repository scopes are checked independently when a child already has a mirror', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-nested-mirror-isolation-'));
   try {
     fs.writeFileSync(
@@ -269,11 +269,11 @@ test('nested repository mirrors do not satisfy their parent repository scope', (
         'allprojects {',
         '  repositories {',
         '    mavenCentral()',
-        '    subprojects {',
-        '      repositories {',
-        '        maven {',
-        '          url "https://maven-central.storage-download.googleapis.com/maven2/"',
-        '        }',
+        '  }',
+        '  subprojects {',
+        '    repositories {',
+        '      maven {',
+        '        url "https://maven-central.storage-download.googleapis.com/maven2/"',
         '      }',
         '    }',
         '  }',
@@ -287,7 +287,7 @@ test('nested repository mirrors do not satisfy their parent repository scope', (
     assert.strictEqual(
       (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
       2,
-      'parent and nested repository scopes must each contain their own mirror',
+      'the parent needs a mirror while the child mirror must not be duplicated',
     );
     assert.strictEqual(ensureMavenCentralMirror(root), false);
   } finally {
