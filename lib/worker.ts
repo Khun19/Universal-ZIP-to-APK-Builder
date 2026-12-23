@@ -1370,7 +1370,9 @@ export async function executeBuildJob(
     }
 
     const gradlewPath = path.join(androidProjectPath, 'gradlew');
-    let gradleCommand = 'gradle';
+    let gradleExecutable = 'gradle';
+    const gradleArgs = ['assembleDebug', '--no-daemon', '--stacktrace'];
+    let usesProjectGradleWrapper = false;
 
     if (fs.existsSync(gradlewPath)) {
       try {
@@ -1379,7 +1381,8 @@ export async function executeBuildJob(
         // Non-fatal: chmod can fail on some filesystems; bash below can still
         // execute a readable wrapper script.
       }
-      gradleCommand = 'bash ./gradlew';
+      gradleExecutable = './gradlew';
+      usesProjectGradleWrapper = true;
       logs.push('Using the project Gradle Wrapper.');
     } else {
       // Do not generate a wrapper with a hard-coded version. Android projects
@@ -1390,7 +1393,7 @@ export async function executeBuildJob(
         'gradlew not found — using the installed Gradle version without generating a wrapper.',
       );
       try {
-        const { stdout } = await execAsync('gradle --version', {
+        const { stdout } = await execFileAsync('gradle', ['--version'], {
           cwd: androidProjectPath,
           timeout: 30_000,
           maxBuffer: 256 * 1024,
@@ -1406,17 +1409,17 @@ export async function executeBuildJob(
       }
     }
 
-    const command = `${gradleCommand} assembleDebug --no-daemon --stacktrace`;
+    const command = [gradleExecutable, ...gradleArgs].join(' ');
     logs.push(`Executing Gradle command: ${command}`);
     const gradleEnvironment =
-      strategy.strategyName === 'react-native' || gradleCommand === 'bash ./gradlew'
+      strategy.strategyName === 'react-native' || usesProjectGradleWrapper
         ? getGradleEnvironment(androidProjectPath)
         : createUntrustedBuildEnvironment(process.env, androidProjectPath);
     if (gradleEnvironment.JAVA_HOME !== process.env.JAVA_HOME) {
       logs.push(`Using Gradle Java runtime: ${gradleEnvironment.JAVA_HOME}`);
     }
     try {
-      const { stdout, stderr } = await execAsync(command, {
+      const { stdout, stderr } = await execFileAsync(gradleExecutable, gradleArgs, {
         cwd: androidProjectPath,
         timeout: BUILD_TIMEOUT_MS,
         env: gradleEnvironment,
@@ -1450,7 +1453,7 @@ export async function executeBuildJob(
       );
 
       try {
-        const { stdout: versionOutput } = await execAsync('gradle --version', {
+        const { stdout: versionOutput } = await execFileAsync('gradle', ['--version'], {
           cwd: androidProjectPath,
           timeout: 30_000,
           maxBuffer: 256 * 1024,
@@ -1462,9 +1465,10 @@ export async function executeBuildJob(
           `Installed Gradle fallback available: ${versionLine?.trim() || 'unknown version'}`,
         );
 
-        const fallbackCommand = 'gradle assembleDebug --no-daemon --stacktrace';
+        const fallbackArgs = ['assembleDebug', '--no-daemon', '--stacktrace'];
+        const fallbackCommand = ['gradle', ...fallbackArgs].join(' ');
         logs.push(`Executing fallback Gradle command: ${fallbackCommand}`);
-        const fallbackResult = await execAsync(fallbackCommand, {
+        const fallbackResult = await execFileAsync('gradle', fallbackArgs, {
           cwd: androidProjectPath,
           timeout: BUILD_TIMEOUT_MS,
           env: gradleEnvironment,
