@@ -41,15 +41,15 @@ The product has exactly three canonical layers:
 
 ### Primary build execution
 
-GitHub Actions on Ubuntu is the primary build executor.
+GitHub Actions on Ubuntu is the primary executor for the canonical GitHub CI/reproducible-build pipeline.
 
-Termux is the secondary environment for:
+Termux remains the primary local execution environment for the phone-first workflow, as established by ADR 0001. It is used for:
 - Local development and diagnosis.
 - Environment setup and recovery.
 - Local troubleshooting and repository inspection.
-- Secondary validation where supported.
+- Local builds and secondary validation where supported.
 
-Do not restore Termux as the primary build executor without an explicitly approved architectural decision.
+These roles are distinct: Ubuntu is primary for the canonical GitHub Actions pipeline; Termux is primary for local phone-first execution. Do not change either role without an explicitly approved architectural decision.
 
 ### Secondary/Legacy infrastructure
 
@@ -151,6 +151,10 @@ Record:
 - Reviewer unavailability must be reported; it must never be represented as review PASS.
 - CI PASS does not replace independent review.
 
+## Git History Safety
+
+Never force-push shared history, rewrite published/shared branch history, or discard unrelated user work. Use focused commits with descriptive messages. Prefer normal fast-forward pushes; if a push is rejected, fetch and reconcile without force-pushing.
+
 ## 7. GitHub-Gated Milestone Workflow
 
 Use one milestone at a time.
@@ -160,8 +164,9 @@ Use one milestone at a time.
 3. Create or use a focused working branch.
 4. Implement only the approved scope.
 5. Run relevant tests.
-6. Commit and push the implementation branch when authorized.
-7. Record the exact commit SHA.
+6. Run and record the post-implementation Goal Alignment & Deviation Audit; resolve any deviation before committing.
+7. Commit and push the implementation branch when authorized.
+8. Record the exact commit SHA.
 8. Obtain independent review.
 9. Fix required findings and repeat review.
 10. Run required GitHub Actions against the exact final commit.
@@ -253,7 +258,7 @@ Use demand-based toolchain preparation:
 - Avoid installing unrelated SDKs or frameworks.
 - Report missing or incompatible components explicitly.
 
-Ubuntu CI is the primary environment for reproducible builds. Termux compatibility is a secondary capability, not a reason to weaken the primary build architecture.
+Ubuntu CI is the primary environment for the canonical GitHub Actions reproducible-build pipeline. Termux remains the primary local execution environment for the phone-first workflow under ADR 0001. Keep CI execution and local phone execution as separate, complementary validation paths.
 
 ## 13. Architectural Forecasting
 
