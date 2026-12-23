@@ -194,6 +194,72 @@ test('spoofed mirror text does not suppress trusted mirror insertion', () => {
   }
 });
 
+test('ignores commented-out repository blocks and only inserts into executable blocks', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-commented-block-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        '// repositories { mavenCentral() }',
+        '/* repositories {',
+        '   mavenCentral()',
+        '} */',
+        'allprojects {',
+        '  repositories {',
+        '    mavenCentral()',
+        '  }',
+        '}',
+        '',
+      ].join('\\n'),
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.match(settings, /\\/\\/ repositories \\{ mavenCentral\\(\\) \\}/);
+    assert.match(settings, /\\/\\* repositories \\{/);
+    assert.strictEqual(
+      (settings.match(/maven-central\\.storage-download\\.googleapis\\.com\\/maven2\\//g) ?? []).length,
+      1,
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('handles multiline and nested executable repository scopes independently', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-nested-scopes-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        'pluginManagement {',
+        '  repositories {',
+        '    google()',
+        '    mavenCentral()',
+        '  }',
+        '}',
+        'allprojects {',
+        '  subprojects {',
+        '    repositories {',
+        '      mavenCentral()',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\\n'),
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.strictEqual(
+      (settings.match(/maven-central\\.storage-download\\.googleapis\\.com\\/maven2\\//g) ?? []).length,
+      2,
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('Uses the pnpm workspace root and hoisted linker for React Native installs', () => {
   const fixturePath = path.resolve('./tests/fixtures/react-native-project');
   const workspaceRoot = findPnpmWorkspaceRoot(fixturePath);
