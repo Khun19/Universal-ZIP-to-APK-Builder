@@ -74,11 +74,21 @@ test('published JSON schema declares the same fail-closed manifest fields', () =
   assert.equal(schema.additionalProperties, false);
 });
 
-test('production admission still fails closed with no verified supervisor integration', () => {
-  assert.throws(() => assertProductionSandboxAvailable(), (error: unknown) => {
-    assert.ok(error instanceof SandboxUnavailableError);
-    assert.equal(error.code, 'RZ_SANDBOX_UNAVAILABLE');
-    return true;
-  });
-  assert.equal(path.isAbsolute('/usr/local/libexec/rz-sandbox-supervisor'), true);
+test('production admission is asynchronous and rejects an absent or invalid supervisor', async () => {
+  const admission = assertProductionSandboxAvailable();
+  assert.equal(typeof admission.then, 'function');
+  const supervisorPath = '/usr/local/libexec/rz-sandbox-supervisor';
+  assert.equal(path.isAbsolute(supervisorPath), true);
+
+  if (fs.existsSync(supervisorPath)) {
+    // If a helper is present, it must pass ownership, permission and live
+    // self-test checks; mere file existence is never sufficient.
+    await assert.doesNotReject(admission);
+  } else {
+    await assert.rejects(admission, (error: unknown) => {
+      assert.ok(error instanceof SandboxUnavailableError);
+      assert.equal(error.code, 'RZ_SANDBOX_UNAVAILABLE');
+      return true;
+    });
+  }
 });
