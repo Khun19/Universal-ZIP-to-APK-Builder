@@ -210,14 +210,14 @@ test('ignores commented-out repository blocks and only inserts into executable b
         '  }',
         '}',
         '',
-      ].join('\\n'),
+      ].join('\n'),
     );
     assert.strictEqual(ensureMavenCentralMirror(root), true);
     const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
-    assert.match(settings, /\\/\\/ repositories \\{ mavenCentral\\(\\) \\}/);
-    assert.match(settings, /\\/\\* repositories \\{/);
+    assert.match(settings, /\/\/ repositories \{ mavenCentral\(\) \}/);
+    assert.match(settings, /\/\* repositories \{/);
     assert.strictEqual(
-      (settings.match(/maven-central\\.storage-download\\.googleapis\\.com\\/maven2\\//g) ?? []).length,
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
       1,
     );
     assert.strictEqual(ensureMavenCentralMirror(root), false);
@@ -246,13 +246,48 @@ test('handles multiline and nested executable repository scopes independently', 
         '  }',
         '}',
         '',
-      ].join('\\n'),
+      ].join('\n'),
     );
     assert.strictEqual(ensureMavenCentralMirror(root), true);
     const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
     assert.strictEqual(
-      (settings.match(/maven-central\\.storage-download\\.googleapis\\.com\\/maven2\\//g) ?? []).length,
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
       2,
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('nested repository mirrors do not satisfy their parent repository scope', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-nested-mirror-isolation-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        'allprojects {',
+        '  repositories {',
+        '    mavenCentral()',
+        '    subprojects {',
+        '      repositories {',
+        '        maven {',
+        '          url "https://maven-central.storage-download.googleapis.com/maven2/"',
+        '        }',
+        '      }',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    );
+
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.strictEqual(
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+      2,
+      'parent and nested repository scopes must each contain their own mirror',
     );
     assert.strictEqual(ensureMavenCentralMirror(root), false);
   } finally {
