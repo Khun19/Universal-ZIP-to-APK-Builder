@@ -1,6 +1,6 @@
 import { ensureReactNativeHermesCommand } from '../lib/worker.ts';
 import { createUntrustedBuildEnvironment } from '../lib/build-environment.ts';
-import { assertProductionSandboxAvailable, SandboxUnavailableError, REQUIRED_SANDBOX_CONTROLS } from '../lib/sandbox-adapter.ts';
+import { assertProductionSandboxAvailable, SandboxUnavailableError } from '../lib/sandbox-adapter.ts';
 import { test } from 'node:test';
 import assert from 'node:assert';
 import {
