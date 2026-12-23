@@ -42,3 +42,13 @@ test('legacy Docker worker and image entrypoint fail closed without spawning com
   assert.match(imageEntrypoint, /RZ_SANDBOX_UNAVAILABLE/);
   assert.doesNotMatch(imageEntrypoint, /child_process|spawn\(/);
 });
+
+test('both production upload entrypoints await sandbox admission before invoking the worker', () => {
+  for (const relative of ['lib/server.ts', 'lib/server-http.ts']) {
+    const source = fs.readFileSync(path.join(root, relative), 'utf8');
+    const admission = source.indexOf('await assertProductionSandboxAvailable()');
+    const workerInvocation = source.indexOf('await executeBuildJob(', admission);
+    assert.ok(admission >= 0, relative + ' must await supervisor verification');
+    assert.ok(workerInvocation > admission, relative + ' must verify the supervisor before invoking the build worker');
+  }
+});
