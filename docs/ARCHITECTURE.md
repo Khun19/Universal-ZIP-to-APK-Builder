@@ -182,10 +182,10 @@ Do not hard-code SDK, Java, Node, package-manager, NDK, or build-tool paths.
 
 Environment detection reports tool availability and versions.
 
-The orchestration model separates build logic from environment-specific setup. Execution priority is:
+The orchestration model separates local-environment priority from canonical build-execution priority:
 
-1. **Primary:** GitHub Actions on Ubuntu, tied to the exact source commit and workflow run.
-2. **Secondary:** Termux/local Android phone for explicitly required recovery, diagnosis, or local-only checks.
+1. **Canonical APK build/CI executor:** GitHub Actions on Ubuntu, tied to the exact source commit and workflow run.
+2. **Primary local phone-first environment:** Termux, for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only checks.
 3. **Legacy/exceptional:** other environments only when a documented requirement and ADR justify them.
 
 Environment-specific adaptations belong at the environment boundary. CI artifact, local build, and real-device runtime evidence must remain distinct.
@@ -297,7 +297,7 @@ Avoid:
 - `/ROADMAP.md` — milestone scope and gates.
 - `docs/ARCHITECTURE.md` — this architecture.
 - `docs/TEST-MATRIX.md` — test/evidence requirements.
-- `docs/VALIDATION-WORKFLOW.md` — GitHub Actions-first build, artifact provenance, optional Termux recovery, and real-device validation procedure.
+- `docs/VALIDATION-WORKFLOW.md` — canonical Ubuntu build, primary local Termux environment, artifact provenance, and real-device validation procedure.
 - `docs/ADR/` — long-term architectural decisions.
 
 Do not create a second roadmap or a second architecture document with competing rules.
