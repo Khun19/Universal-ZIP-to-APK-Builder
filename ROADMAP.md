@@ -125,14 +125,16 @@ This historical snapshot records evidence at canonical `main` HEAD `12eca7d7c94f
 | M11 — Diagnostics/reliability/production security | **PARTIAL** | Standards and some quality-gate/security work exist; remaining ZIP resource/memory limits, isolation, concurrency, recovery, and regression gates must be proven. |
 | M12 — Standalone Android Builder / final E2E | **NOT GATE-PASS VERIFIED** | The user-facing flow must be connected to real build state and pass the mandatory Web, Flutter, and Native E2E fixtures on the required target environment. |
 
-### Immediate execution order
+### Historical execution order — 2026-10-15
 
-1. **P0 — M6 exact-main device gate:** verify current main SHA; build a fresh APK from that exact source; record APK SHA-256; install; launch; confirm no AppCompat/ReactHost crash; inspect UI rendering; exercise a meaningful touch interaction; save logs/screenshots and results. If any gate fails, fix M6 only and repeat.
-2. **P1 — M1 archive safety:** review PRs #54 and #51 together for overlap and dependencies; resolve the AdmZip memory-bound limitation or explicitly keep the security gate blocked; run adversarial limit-boundary tests on the exact candidate commit.
-3. **P1 — M2/M3/M4/M5 evidence reconciliation:** use focused main-based acceptance PRs/workflows; verify each required fixture, APK provenance/hash, and device gate independently. Do not treat the newest CI run as evidence for a different SHA.
-4. **P2 — repository CI/provenance:** review PR #56 and #55 against current main and existing workflows; merge only after exact-head checks and artifact provenance review.
-5. **P3 — UI/productization:** connect the Android Builder UI to real pipeline state, hide developer logs by default, expose actionable failure reasons, and ensure demo/mock states cannot masquerade as real builds.
-6. **Hold M7–M12 expansion** until the earlier required gates and compatibility decisions are recorded.
+The following list is retained only as a record of priorities from the historical snapshot above. Its PR numbers, baselines, and blockers may be stale; do not execute it as current instructions. Before selecting current work, refresh the live execution index in [Issue #129](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/issues/129) against current `main`, active PRs, exact-head CI, and APK/device evidence. If Issue #129 has not been refreshed, update its dated evidence first.
+
+1. **Historical P0 — M6 exact-main device gate:** verify current main SHA; build a fresh APK from that exact source; record APK SHA-256; install; launch; confirm no AppCompat/ReactHost crash; inspect UI rendering; exercise a meaningful touch interaction; save logs/screenshots and results. If any gate fails, fix M6 only and repeat.
+2. **Historical P1 — M1 archive safety:** review PRs #54 and #51 together for overlap and dependencies; resolve the AdmZip memory-bound limitation or explicitly keep the security gate blocked; run adversarial limit-boundary tests on the exact candidate commit.
+3. **Historical P1 — M2/M3/M4/M5 evidence reconciliation:** use focused main-based acceptance PRs/workflows; verify each required fixture, APK provenance/hash, and device gate independently. Do not treat the newest CI run as evidence for a different SHA.
+4. **Historical P2 — repository CI/provenance:** review PR #56 and #55 against current main and existing workflows; merge only after exact-head checks and artifact provenance review.
+5. **Historical P3 — UI/productization:** connect the Android Builder UI to real pipeline state, hide developer logs by default, expose actionable failure reasons, and ensure demo/mock states cannot masquerade as real builds.
+6. **Historical hold — M7–M12 expansion** until the earlier required gates and compatibility decisions are recorded.
 
 This status table is a snapshot, not a second roadmap. `ROADMAP.md` remains the only milestone scope source of truth; this table must be updated when new evidence changes a state.
 
