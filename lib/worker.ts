@@ -951,7 +951,7 @@ async function resolveFlutterExecutor(projectPath: string): Promise<FlutterExecu
   const prootFlutter = process.env.FLUTTER_PROOT_PATH || '/opt/flutter/bin/flutter';
 
   try {
-    await execAsync('command -v flutter', { cwd: projectPath, timeout: 5_000, maxBuffer: 64 * 1024 });
+    await execFileAsync('which', ['flutter'], { cwd: projectPath, timeout: 5_000, maxBuffer: 64 * 1024 });
     const dartPath = path.join(process.env.HOME || '', 'flutter', 'bin', 'cache', 'dart-sdk', 'bin', 'dart');
 
     // Termux Flutter commonly leaves a script on PATH even when the bundled
@@ -959,7 +959,7 @@ async function resolveFlutterExecutor(projectPath: string): Promise<FlutterExecu
     // that broken-Dart signature is present.
     if (dartPath && fs.existsSync(dartPath)) {
       try {
-        await execAsync('timeout 12s flutter --version', {
+        await execFileAsync('timeout', ['12s', 'flutter', '--version'], {
           cwd: projectPath,
           timeout: 15_000,
           maxBuffer: 128 * 1024,
@@ -976,8 +976,8 @@ async function resolveFlutterExecutor(projectPath: string): Promise<FlutterExecu
   }
 
   try {
-    await execAsync(
-      'proot-distro login ' + shellQuote(prootDistro) + ' -- ' + shellQuote(prootFlutter) + ' --version',
+    await execFileAsync(
+      'proot-distro', ['login', prootDistro, '--', prootFlutter, '--version'],
       { cwd: projectPath, timeout: 30_000, maxBuffer: 128 * 1024 },
     );
   } catch (error) {
@@ -1130,7 +1130,7 @@ export async function executeBuildJob(
         `Installing React Native dependencies from ${installPlan.cwd}: ${installPlan.command}`,
       );
       try {
-        const installResult = await execAsync(installPlan.command, {
+        const [installExecutable, ...installArgs] = installPlan.command.trim().split(/\\s+/);\n        const installResult = await execFileAsync(installExecutable, installArgs, {
           cwd: installPlan.cwd,
           timeout: BUILD_TIMEOUT_MS,
           env: createUntrustedBuildEnvironment(process.env, projectPath),
@@ -1147,7 +1147,7 @@ export async function executeBuildJob(
       if (!findAndroidProjectRoot(projectPath) && usesExpo) {
         logs.push('Expo Android project missing; running local Expo prebuild.');
         try {
-          const prebuild = await execAsync('npx expo prebuild --platform android --no-install --non-interactive', {
+          const prebuild = await execFileAsync('npx', ['expo', 'prebuild', '--platform', 'android', '--no-install', '--non-interactive'], {
             cwd: projectPath,
             timeout: BUILD_TIMEOUT_MS,
             env: createUntrustedBuildEnvironment(process.env, projectPath),
