@@ -234,11 +234,11 @@ export async function runSandboxCommand(request: SandboxExecutionRequest): Promi
  * Refuse production execution until a trusted supervisor is installed and
  * verified. This admission check deliberately has no env/config override.
  */
-export function assertProductionSandboxAvailable(): never {
-  throw new SandboxUnavailableError(
-    'no verified sandbox supervisor is integrated; required controls: ' +
-    REQUIRED_SANDBOX_CONTROLS.join('; '),
-  );
+export async function assertProductionSandboxAvailable(): Promise<void> {
+  // Admission is granted only after checking the fixed root-owned helper and
+  // independently exercising every mandatory control. Missing or invalid
+  // helpers continue to reject the upload before any project code executes.
+  await verifySupervisorSelfTest();
 }
 
 const UNTRUSTED_BUILD_ENV_KEYS = [
