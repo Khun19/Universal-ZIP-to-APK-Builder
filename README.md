@@ -8,11 +8,11 @@
 
 </div>
 
-Universal ZIP-to-APK Builder is a framework-aware, developer-focused build orchestrator for turning supported project ZIPs into real Android APKs. GitHub Actions on Ubuntu runners is the canonical build execution path. Phone-side installation and runtime checks remain separate acceptance steps when applicable; local Termux builds are an optional, secondary recovery/development path, not the default build requirement.
+Universal ZIP-to-APK Builder is a framework-aware, developer-focused build orchestrator for turning supported project ZIPs into real Android APKs. GitHub Actions on Ubuntu runners is the canonical and routine APK build/CI executor. Termux is the primary local phone-first environment for setup, source inspection, diagnosis, recovery, and explicitly required local-only tasks; it is not a prerequisite for routine canonical APK builds. Phone-side installation and runtime checks remain separate acceptance steps when applicable.
 
 ## Project boundaries
 
-**For:** Developers building real Android APKs from supported, framework-aware project ZIPs. GitHub Actions on Ubuntu is the canonical build path; artifact checks and device/runtime validation remain necessary when required by the milestone. Termux/local builds are optional and secondary.
+**For:** Developers building real Android APKs from supported, framework-aware project ZIPs. GitHub Actions on Ubuntu is the canonical APK build path; artifact checks and device/runtime validation remain necessary when required by the milestone. Termux is the primary local phone-first environment, while local APK builds are optional and exceptional.
 
 **Not:** A no-code consumer app creator, fake APK generator, or magic converter that makes arbitrary ZIPs into working apps; nor a default full Android SDK-on-phone build system. Detecting a framework alone does not establish support.
 
@@ -29,7 +29,7 @@ Universal ZIP-to-APK Builder is a framework-aware, developer-focused build orche
 
 1. **Primary — GitHub Actions / Ubuntu:** run the applicable workflow against an exact commit, build the APK, validate its structure and provenance, and publish the artifact plus SHA-256 evidence.
 2. **Required when the milestone calls for it — Android device:** download the artifact from that exact workflow run, verify its recorded hash/provenance, then install and exercise it on a real device. CI success alone is not device acceptance.
-3. **Optional — local Node.js / Termux restore path:** use only for explicitly needed local diagnosis, development, or recovery. Keep a minimal restore plan documented; do not require a large local Android SDK for routine builds.
+3. **Primary local environment — Termux:** use for phone-first setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only validation. A local APK build remains optional/exceptional; do not require a full Android SDK on the phone for routine canonical builds.
 
 Each result must be tied to the exact source commit and workflow run. Never use an older APK as evidence for a newer commit, and never describe a framework as supported based on detection or workflow-file presence alone.
 
@@ -136,7 +136,7 @@ Initial priority:
 4. Capacitor
 5. Native Android
 
-The primary execution environment is a pinned/reproducible Ubuntu GitHub Actions runner. Adapters must preserve each framework's real native build semantics. A minimal Termux/local restore path may be maintained for exceptional diagnosis or recovery, but is not the default build path.
+The canonical APK build executor is a pinned/reproducible Ubuntu GitHub Actions runner. Termux remains the primary local phone-first environment under ADR 0001. These roles are complementary: local environment priority does not make Termux the canonical or routine APK build executor. Adapters must preserve each framework's real native build semantics.
 
 The Builder must not:
 
@@ -185,7 +185,7 @@ UI state must come from real Builder state. Demo/mock data must never be present
 
 The phone-local environment and setup/diagnostic tooling required to execute the Builder on Android/Termux.
 
-This layer is responsible for preparing and detecting the local toolchain; it is not a second Builder implementation.
+This layer is the primary local phone-first environment for preparing/detecting the on-device toolchain, source inspection, diagnosis, and recovery; it is not a second Builder implementation or the canonical APK build executor.
 
 ### Layer 3 — GitHub Builder Code
 
@@ -213,7 +213,7 @@ Do not create a competing backend, database, queue, Docker, or hosted architectu
 
 ## Optional local / Termux restore path
 
-Routine APK builds run through GitHub Actions on Ubuntu; a full local Android SDK is not required on the phone. Retain only the minimal Node.js/package-manager tools needed for source inspection or recovery, and install the larger Android toolchain only when a documented local task genuinely requires it. This path is secondary and must not replace the canonical CI artifact/provenance flow.
+Routine canonical APK builds run through GitHub Actions on Ubuntu; a full local Android SDK is not required on the phone. Termux remains the primary local phone-first environment for setup, source inspection, diagnosis, recovery, and local-only tasks. Retain only the minimal Node.js/package-manager tools needed for those tasks, and install larger Android/framework toolchains only when a documented local task genuinely requires them. Any local APK build is separately labelled and must not replace the canonical CI artifact/provenance flow.
 
 Typical prerequisites when a local Android build is explicitly required include:
 
