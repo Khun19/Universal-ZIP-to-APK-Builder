@@ -1,183 +1,344 @@
 # Universal ZIP-to-APK Builder — Agent Instructions
 
-## Mission
+## 1. Mission
 
 Build a reliable Universal ZIP-to-APK Builder that accepts supported web/application projects packaged as ZIP files and produces a real, installable, validated Android APK.
 
-The long-term pipeline is:
+Target pipeline:
 
-`ZIP → secure extraction → project analysis → strategy selection → dependency preparation → web build when required → Android wrapper/native build → Gradle → APK discovery → validation → SHA-256 → artifact delivery`
+`ZIP → secure input → extraction → project analysis → strategy selection → Ubuntu toolchain → official framework build → APK discovery → APK validation → SHA-256 → provenance → artifact delivery → runtime acceptance when required`
 
-Do not optimize only for demos. Preserve a clean architecture so additional frameworks, build strategies, Android capabilities, and execution environments can be added without rewriting the core.
+Do not optimize only for demos. Never generate fake APKs, silently replace native builds with generic WebView wrappers, or report unverified functionality as complete.
 
-## Source of Truth
+## 2. Source of Truth and Document Authority
 
-GitHub repository: `Khun19/Universal-ZIP-to-APK-Builder`
+Repository: `Khun19/Universal-ZIP-to-APK-Builder`
 
-GitHub is the source of truth for code, history, issues, pull requests, CI results, tests, and important engineering decisions.
+GitHub is authoritative for code, history, branches, commits, pull requests, CI results, tests, and approved engineering decisions.
 
-Before important changes, inspect the current repository state, recent commits, related files, tests, issues/PRs, and GitHub Actions. Never rely on stale chat history when the repository can answer the question.
+Before important changes, inspect the current repository state, recent commits, related files, tests, issues/PRs, and GitHub Actions. Do not rely on stale chat history when the repository can answer the question.
 
-Before implementation, also inspect the applicable repository guidance and specification files, including `AGENTS.md`, `README.md`, `ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/VALIDATION-WORKFLOW.md`, `docs/TEST-MATRIX.md`, relevant `docs/ADR/` records, and any scoped agent/instruction or milestone documentation. Reconcile them with the current project goal. If an instruction is stale, legacy, or conflicts with a newer explicit project requirement, identify the conflict rather than blindly following it.
+Follow this authority order:
 
-## Roles
+1. Explicitly approved project decisions and ADRs.
+2. `ROADMAP.md` — milestone scope and acceptance criteria.
+3. `docs/ARCHITECTURE.md` — canonical architecture.
+4. `AGENTS.md` — engineering-agent instructions.
+5. `docs/EID-DEVELOPMENT-RULES.md` — experiment and evidence rules.
+6. Other relevant specifications and test documentation.
 
-### ChatGPT / Lead Agent
-- Architecture and roadmap
-- Root-cause analysis
-- Task decomposition
-- Code review
-- Test strategy
-- Git/GitHub coordination
-- Documentation and architectural decisions
-- Termux command guidance
+Do not silently change the roadmap or architecture to accommodate an implementation shortcut. If documents conflict, identify the conflict and stop affected implementation until the authority is resolved.
+
+Before implementation, inspect applicable files such as `README.md`, `docs/VALIDATION-WORKFLOW.md`, `docs/TEST-MATRIX.md`, relevant `docs/ADR/` records, and scoped milestone documentation.
+
+## 3. Canonical Architecture and Execution Model
+
+The product has exactly three canonical layers:
+
+1. **Layer 1 — Android Builder UI**
+2. **Layer 2 — Termux Environment Setup**
+3. **Layer 3 — GitHub Builder Code**
+
+### Primary build execution
+
+GitHub Actions on Ubuntu is the primary build executor.
+
+Termux is the secondary environment for:
+- Local development and diagnosis.
+- Environment setup and recovery.
+- Local troubleshooting and repository inspection.
+- Secondary validation where supported.
+
+Do not restore Termux as the primary build executor without an explicitly approved architectural decision.
+
+### Secondary/Legacy infrastructure
+
+API-server, database, queue, worker, Docker/container, hosted backend, and Replit-specific infrastructure are Secondary/Legacy components. They are not additional canonical product layers. Do not introduce or promote them into the primary architecture without an approved ADR.
+
+## 4. Official Framework Build Requirements
+
+Every supported framework must use its actual official or framework-native build flow. Examples include React Native, Expo, Flutter, Capacitor, Native Android/Gradle, and supported web application frameworks.
+
+Requirements:
+- Detect the actual framework and project configuration.
+- Select a compatible build strategy.
+- Prepare only the required toolchain and dependencies.
+- Execute the framework's legitimate build process.
+- Discover and validate the generated APK.
+- Report unsupported or blocked frameworks honestly.
+
+Never silently substitute a generic WebView wrapper for a native framework build. A fallback is allowed only when explicitly defined, technically valid, and disclosed to the user.
+
+## 5. Roles and Responsibilities
+
+### Lead Agent
+- Architecture and roadmap alignment.
+- Root-cause analysis and task decomposition.
+- Implementation coordination.
+- Independent review coordination.
+- Test strategy and evidence verification.
+- GitHub/CI coordination and documentation.
+
+### Implementer
+- Implements only the approved milestone scope.
+- Uses a focused branch and preserves unrelated changes.
+- Reports exact commit SHA and test evidence.
+- Does not approve its own implementation as an independent review.
+
+### Primary Reviewer — Codex
+
+Codex is the preferred independent code reviewer.
+
+### Fallback Reviewer
+
+If Codex reaches its usage limit or becomes unavailable, discover and use a suitable alternative reviewer bot/tool.
+
+The fallback reviewer must:
+- Have access to the repository and relevant source context.
+- Inspect the exact commit being reviewed.
+- Be independent of the implementation agent.
+- Provide actionable findings and evidence.
+
+A generic AI response, implementer self-review, or CI result does not count as independent code review. If no suitable reviewer is available, report review as BLOCKED or NOT REVIEWED; never claim review PASS.
 
 ### Termux
-- Local execution
-- Dependency installation
-- Web and Android builds
-- Tests
-- Real APK generation
-- Real-device validation
-- Log collection
+
+Secondary local development, diagnosis, recovery, and validation environment.
 
 ### GitHub
-- Permanent source/history
-- Branches and commits
-- Pull requests and reviews
-- Actions/CI
-- Issues and decisions
 
-## Engineering Rules
+Authoritative source control, pull requests, review history, CI, and artifact provenance.
 
-1. Inspect before modifying.
-2. Reproduce bugs before fixing them.
-3. Prefer the smallest safe change.
-4. Run the **Goal Alignment & Deviation Audit** before implementation and again after the change.
-4. Do not hide build errors.
-5. Do not invent test results, CI results, paths, APIs, or environment state.
-6. Do not break existing successful tests while fixing another case.
-7. Avoid unnecessary dependencies and rewrites.
-8. Keep security, analysis, strategy selection, execution, API, UI, and artifact validation separated.
-9. Prefer deterministic and reproducible builds.
-10. Preserve backward compatibility where practical.
+## 6. Independent Code Review Policy
 
-## Git Rules
+Every meaningful code change must undergo independent review before acceptance.
 
-Use `main` as the stable branch. For meaningful work prefer focused branches:
+Review sequence:
 
-- `feature/<name>`
-- `fix/<name>`
-- `test/<name>`
-- `refactor/<name>`
-- `ci/<name>`
-- `security/<name>`
+`IMPLEMENT → COMMIT → IDENTIFY EXACT SHA → INDEPENDENT REVIEW → FIX FINDINGS → RE-REVIEW → CI VALIDATION → MILESTONE GATE`
 
-Never force-push shared history or discard unrelated user work. Use focused commits with descriptive messages. Do not commit secrets, credentials, private certificates, or unnecessary build artifacts.
+The reviewer must inspect the exact commit SHA being considered. If implementation changes after review, the new commit must be reviewed again.
 
-## Bug Protocol
+### Required review evidence
 
-`OBSERVE → REPRODUCE → LOCATE FAILURE STAGE → IDENTIFY ROOT CAUSE → CHECK HISTORY → MINIMAL FIX → TEST → REGRESSION TEST → DOCUMENT → COMMIT`
+Record:
+- Reviewer identity and tool.
+- Reviewer role: PRIMARY or FALLBACK.
+- Exact reviewed commit SHA.
+- Review date.
+- Findings and severity.
+- Affected files and locations.
+- Required fixes.
+- Fix commit SHA, when applicable.
+- Re-review result.
+- Final review status.
 
-Classify failures when useful: `ZIP_SECURITY`, `PROJECT_DETECTION`, `DEPENDENCY_INSTALL`, `WEB_BUILD`, `PWA`, `WORKBOX`, `ANDROID_WRAPPER`, `GRADLE`, `ANDROID_SDK`, `APK_DISCOVERY`, `APK_VALIDATION`, `RUNTIME`, `PERMISSION`, `API`, `DATABASE`, `FRONTEND`, `CI`, or `ENVIRONMENT`.
+### Finding severity
 
-## CI and Real Testing
+- **CRITICAL:** Security compromise, data loss, severe integrity failure, or fundamental product failure.
+- **HIGH:** Major functional, architectural, or reliability defect.
+- **MEDIUM:** Significant defect with limited impact or a workaround.
+- **LOW:** Minor defect, maintainability concern, or non-blocking improvement.
+- **INFO:** Observation without a required change.
 
-GitHub Actions is a verification gate, not proof of real-device behavior.
+### Acceptance rules
+
+- CRITICAL and HIGH findings must be resolved before acceptance.
+- MEDIUM findings must be resolved or explicitly accepted with documented justification.
+- LOW and INFO findings must be recorded and dispositioned.
+- A reviewer must not approve a commit while required fixes remain unresolved.
+- A changed commit requires a new review.
+- Reviewer unavailability must be reported; it must never be represented as review PASS.
+- CI PASS does not replace independent review.
+
+## 7. GitHub-Gated Milestone Workflow
+
+Use one milestone at a time.
+
+1. Inspect the approved milestone scope.
+2. Record the Goal Alignment & Deviation Audit.
+3. Create or use a focused working branch.
+4. Implement only the approved scope.
+5. Run relevant tests.
+6. Commit and push the implementation branch when authorized.
+7. Record the exact commit SHA.
+8. Obtain independent review.
+9. Fix required findings and repeat review.
+10. Run required GitHub Actions against the exact final commit.
+11. Collect artifact and validation evidence.
+12. Report results and stop for the user's PASS/FAIL decision.
+
+The user is the milestone acceptance gate:
+- **PASS:** The user authorizes proceeding to the next milestone.
+- **FAIL:** Fix the current milestone and repeat validation.
+- Do not autonomously progress to another milestone.
+- Do not merge or change protected baselines without explicit authorization.
+
+## 8. Build and Artifact Evidence
+
+Every successful build must be traceable to its source.
+
+Record, where available:
+- Repository and branch.
+- Source commit SHA.
+- Workflow run ID and URL.
+- Fixture/input ZIP SHA-256.
+- Build strategy and framework.
+- Toolchain versions.
+- Build result.
+- APK artifact path and size.
+- APK SHA-256.
+- Application ID and version information.
+- APK structural validation result.
+- Runtime/device validation result, when required.
+
+Do not claim an artifact belongs to a commit unless its provenance is established.
+
+### CI and device validation
 
 `CI PASS ≠ REAL DEVICE PASS`
 
-For relevant builds verify APK existence, structural validity, installation, launch, permissions, navigation, storage/network behavior, and feature-specific runtime behavior.
+CI verifies the workflow and build environment. It does not prove physical-device installation or runtime behavior.
 
-Maintain and extend the test matrix in `docs/TEST-MATRIX.md`.
+Where required, separately validate APK installation, application launch, permissions, navigation, storage/network behavior, and feature-specific runtime behavior.
 
-## Security
+Maintain and extend `docs/TEST-MATRIX.md`.
 
-ZIP input is untrusted. Protect against Zip Slip, absolute/traversal paths, unsafe symlinks, malicious filenames, command injection, decompression bombs, excessive file counts/sizes, workspace escape, and cross-build workspace access.
+## 9. Engineering Rules
 
-Never interpolate unsanitized user-controlled values into shell commands. Isolate each build workspace.
+1. Inspect before modifying.
+2. Reproduce bugs before fixing them.
+3. Identify the root cause.
+4. Prefer the smallest safe change that fully solves the issue.
+5. Run the Goal Alignment & Deviation Audit before and after implementation.
+6. Never hide build errors.
+7. Never invent test results, CI results, APIs, paths, or environment state.
+8. Preserve existing successful tests.
+9. Avoid unnecessary dependencies and rewrites.
+10. Maintain deterministic and reproducible builds.
+11. Preserve security boundaries and backward compatibility where practical.
+12. Keep implementation, review, and acceptance responsibilities distinct.
 
-## Architectural Forecasting
+## 10. Bug Protocol
 
-Before adding a feature ask:
+`OBSERVE → REPRODUCE → LOCATE FAILURE STAGE → IDENTIFY ROOT CAUSE → CHECK HISTORY → MINIMAL FIX → TEST → REGRESSION TEST → REVIEW → DOCUMENT → COMMIT`
 
-- Will another strategy need this?
-- Should this be an interface or reusable library?
+Useful failure classifications:
+
+`ZIP_SECURITY`, `PROJECT_DETECTION`, `DEPENDENCY_INSTALL`, `WEB_BUILD`, `PWA`, `WORKBOX`, `ANDROID_WRAPPER`, `GRADLE`, `ANDROID_SDK`, `APK_DISCOVERY`, `APK_VALIDATION`, `RUNTIME`, `PERMISSION`, `CI`, `ENVIRONMENT`.
+
+## 11. Security
+
+ZIP input is untrusted. Protect against:
+- Zip Slip and path traversal.
+- Absolute paths.
+- Unsafe symbolic links.
+- Malicious filenames.
+- Command injection.
+- Decompression bombs.
+- Excessive file counts and sizes.
+- Workspace escape.
+- Cross-build workspace access.
+- Untrusted dependency scripts and build inputs.
+
+Never interpolate unsanitized user-controlled values into shell commands. Isolate each build workspace and apply resource limits.
+
+## 12. Toolchain Management
+
+Use demand-based toolchain preparation:
+- Detect the required framework first.
+- Install only required compatible toolchain components.
+- Pin or record relevant versions.
+- Cache dependencies safely where appropriate.
+- Avoid installing unrelated SDKs or frameworks.
+- Report missing or incompatible components explicitly.
+
+Ubuntu CI is the primary environment for reproducible builds. Termux compatibility is a secondary capability, not a reason to weaken the primary build architecture.
+
+## 13. Architectural Forecasting
+
+Before adding a feature, ask:
+- Does it support the approved roadmap?
+- Does it preserve the three canonical layers?
+- Will another framework strategy need this capability?
+- Should it be an interface or reusable library?
 - Can it be configured instead of hard-coded?
-- Will it work in Termux and CI/Docker?
+- Does it create unnecessary infrastructure?
 - Does it introduce global state or security risk?
-- Will it make future testing harder?
+- Can it be tested deterministically?
+- Does it preserve official framework build behavior?
 
-Prefer extensibility without premature implementation of every future feature.
+Prefer extensibility without premature implementation of every future framework.
 
-Keep clean boundaries between the three canonical product layers:
+Keep clean internal boundaries inside Layer 3 between project analysis, build strategy selection, build execution, environment detection, security, APK discovery/validation, artifact management, UI integration, and test/evidence code.
 
-- **Layer 1 — Android Builder UI**
-- **Layer 2 — Termux Environment Setup**
-- **Layer 3 — GitHub Builder Code**
+## 14. Termux Command Guidance
 
-Secondary/Legacy infrastructure such as API-server, database, queue, worker, Docker/container, hosted-backend, or Replit-specific components must not be treated as a fourth product layer. Keep clean internal boundaries inside Layer 3 between project analysis, build strategy selection, build execution, environment detection, security, APK discovery/validation, artifact management, UI integration, and test/evidence code.
+When local execution is needed, provide:
+1. Purpose.
+2. One copy/paste-ready command block where practical.
+3. Expected result.
+4. Evidence to collect.
+5. Next action.
 
-## Termux Command Guidance
+Avoid destructive commands unless the impact is explicit and authorized. Do not delete user data, repositories, dependencies, or build outputs without authorization.
 
-When local execution is needed, provide copy/paste-ready commands with:
+## 15. Documentation and Experiments
 
-1. Purpose
-2. Command
-3. Expected result
-4. Next action
+Document important architectural decisions, compatibility workarounds, known failures, and test requirements. Explain why a decision exists, not only what changed.
 
-Avoid destructive commands unless the impact is explicit and confirmation is obtained when unrelated/user data may be affected.
+Experiment records and gate decisions must follow `docs/EID-DEVELOPMENT-RULES.md`. Do not promote an experiment into canonical architecture without required evidence and approval.
 
-## Documentation
+## 16. Goal Alignment & Deviation Audit
 
-Record important architectural decisions, compatibility workarounds, known failures, and test requirements in repository documentation. Explain why a decision exists, not only what changed.
+This audit is a mandatory gate separate from technical validation.
 
-Experiment records and gate decisions must follow `docs/EID-DEVELOPMENT-RULES.md`.
-
-## Goal Alignment & Deviation Audit
-
-This audit is a mandatory development gate and is separate from technical build validation.
-
-Before a milestone/major change proceeds, record:
-
+Record:
 - **Target goal:** What exact project outcome is being protected?
 - **Current state:** What is actually true in the repository?
 - **Technical correctness:** Is the implementation itself correct?
 - **Goal alignment:** Does the change directly support the target goal?
-- **Deviation risks:** Could a technically correct change still move the project toward a wrong architecture, workaround, or scope?
-- **Missing requirements:** What acceptance criteria, dependencies, constraints, or evidence are still absent?
+- **Deviation risks:** Could a technically correct change move the project toward a wrong architecture, workaround, or scope?
+- **Missing requirements:** What acceptance criteria, dependencies, constraints, or evidence are absent?
 - **False progress:** Are tests/builds passing without proving the intended product outcome?
 - **Legacy drift:** Is Secondary/Legacy infrastructure being mistaken for the canonical three-layer architecture?
-- **Correction:** What must change before the work can proceed?
+- **Correction:** What must change before work can proceed?
 
-Audit result must be one of: **ALIGNED**, **DEVIATION FOUND**, or **BLOCKED**.
+Audit result must be one of **ALIGNED**, **DEVIATION FOUND**, or **BLOCKED**.
 
-A milestone may proceed only when it is **ALIGNED** and its normal validation gates are also satisfied. This audit never replaces tests, CI, Termux execution, APK validation, or real-device runtime validation.
+A milestone may proceed only when it is ALIGNED and its normal validation gates are also satisfied. This audit never replaces tests, CI, artifact validation, independent review, or real-device runtime validation.
 
-## Definition of Done
+## 17. Definition of Done
 
 A task is complete only when applicable:
+- Approved scope implemented.
+- Root cause addressed.
+- Error handling complete.
+- Tests added or updated.
+- Relevant tests passed.
+- Regression tests passed.
+- Independent review completed.
+- Required findings resolved or dispositioned.
+- Exact reviewed commit SHA recorded.
+- GitHub CI checked against the final commit.
+- APK validated when relevant.
+- Real-device behavior checked when required.
+- Provenance recorded.
+- Documentation updated.
+- Git status understood.
+- Unrelated changes preserved.
 
-- implementation complete
-- error handling complete
-- tests added/updated
-- local tests passed
-- regression tests passed
-- CI checked
-- real APK/device test checked when relevant
-- documentation updated
-- Git status understood
-- focused commit created
-- unrelated changes preserved
+## 18. Final Task Report
 
-## Final Task Report
-
-Use:
+Use this report format:
 
 `STATUS: COMPLETED / PARTIAL / BLOCKED`
 
 `CURRENT MILESTONE: ...`
+
+`SOURCE BRANCH: ...`
+
+`SOURCE COMMIT SHA: ...`
 
 `CHANGES: ...`
 
@@ -187,16 +348,36 @@ Use:
 
 `LOCAL TEST: PASS / FAIL / NOT RUN`
 
-`REAL APK TEST: PASS / FAIL / NOT RUN / NOT AVAILABLE`
-
 `GITHUB CI: PASS / FAIL / NOT RUN`
+
+`APK VALIDATION: PASS / FAIL / NOT RUN / NOT APPLICABLE`
+
+`REAL DEVICE TEST: PASS / FAIL / NOT RUN / NOT AVAILABLE`
+
+`REVIEWER: Codex / Fallback Tool / NOT AVAILABLE`
+
+`REVIEWER ROLE: PRIMARY / FALLBACK`
+
+`REVIEWED COMMIT SHA: ...`
+
+`REVIEW FINDINGS: ...`
+
+`FINDING SEVERITY: ...`
+
+`REQUIRED FIXES: ...`
+
+`RE-REVIEW STATUS: PASS / FAIL / NOT REQUIRED / NOT RUN`
+
+`FINAL REVIEW STATUS: APPROVED / CHANGES REQUESTED / BLOCKED / NOT REVIEWED`
+
+`ARTIFACT SHA-256: ...`
 
 `REGRESSION: ...`
 
 `KNOWN RISKS: ...`
 
-`FUTURE IMPACT: ...`
+`GOAL ALIGNMENT: ALIGNED / DEVIATION FOUND / BLOCKED`
 
 `NEXT ACTION: ...`
 
-Never claim verification without evidence.
+Never claim verification without evidence. Never report independent review PASS without an actual independent review.
