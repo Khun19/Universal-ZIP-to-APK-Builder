@@ -748,21 +748,130 @@ exec "$REAL_CMAKE" "\${args[@]}"
  * Uploaded Gradle files are untrusted; a hostname-looking substring in a
  * path or attacker-controlled hostname must never suppress trusted insertion.
  */
-export function hasGoogleMavenCentralMirror(content: string): boolean {
-  const urls = content.match(/https?:\/\/[^'"\s)]+/g) ?? [];
-  return urls.some((candidate) => {
-    try {
-      const parsed = new URL(candidate);
-      return parsed.protocol === 'https:' &&
-        parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
-        parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
-        !parsed.username &&
-        !parsed.password &&
-        !parsed.port;
-    } catch {
-      return false;
+type GradleToken = { kind: 'identifier' | 'string' | 'punctuation'; value: string };
+
+/**
+ * Tokenize the Gradle/Groovy surface needed for repository inspection.
+ * Comments are discarded and quoted strings remain atomic, so text inside a
+ * comment or unrelated string cannot masquerade as executable DSL.
+ */
+function tokenizeGradle(content: string): GradleToken[] {
+  const tokens: GradleToken[] = [];
+  let index = 0;
+
+  while (index < content.length) {
+    const current = content[index];
+    const next = content[index + 1];
+
+    if (/\s/.test(current)) {
+      index += 1;
+      continue;
     }
-  });
+    if (current === '/' && next === '/') {
+      index += 2;
+      while (index < content.length && content[index] !== '\n') index += 1;
+      continue;
+    }
+    if (current === '/' && next === '*') {
+      index += 2;
+      while (index < content.length && !(content[index] === '*' && content[index + 1] === '/')) index += 1;
+      index = Math.min(content.length, index + 2);
+      continue;
+    }
+    if (current === "'" || current === '"') {
+      const quote = current;
+      const triple = content.slice(index, index + 3) === quote.repeat(3);
+      index += triple ? 3 : 1;
+      let value = '';
+      while (index < content.length) {
+        if (triple && content.slice(index, index + 3) === quote.repeat(3)) {
+          index += 3;
+          break;
+        }
+        if (!triple && content[index] === quote) {
+          index += 1;
+          break;
+        }
+        if (content[index] === '\\' && index + 1 < content.length) {
+          value += content[index + 1];
+          index += 2;
+        } else {
+          value += content[index];
+          index += 1;
+        }
+      }
+      tokens.push({ kind: 'string', value });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(current)) {
+      const tokenStart = index;
+      index += 1;
+      while (index < content.length && /[A-Za-z0-9_$]/.test(content[index])) index += 1;
+      tokens.push({ kind: 'identifier', value: content.slice(tokenStart, index) });
+      continue;
+    }
+
+    tokens.push({ kind: 'punctuation', value: current });
+    index += 1;
+  }
+
+  return tokens;
+}
+
+function isTrustedGoogleMavenUrl(candidate: string): boolean {
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
+      parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A mirror counts only when its URL is a literal value assigned to url
+ * inside an executable Maven declaration. Comments, unrelated strings,
+ * mavenCentral(), and attacker-controlled hosts do not qualify.
+ */
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const tokens = tokenizeGradle(content);
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    if (tokens[index].kind !== 'identifier' || tokens[index].value !== 'maven') continue;
+    if (tokens[index + 1].value !== '{') continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const block = tokens.slice(index + 2, end - 1);
+    for (let cursor = 0; cursor < block.length; cursor += 1) {
+      if (block[cursor].kind !== 'identifier' || block[cursor].value !== 'url') continue;
+      if (cursor > 0 && block[cursor - 1].value === '.') continue;
+
+      let valueIndex = cursor + 1;
+      if (block[valueIndex]?.value === '=') valueIndex += 1;
+      if (block[valueIndex]?.kind === 'identifier' && block[valueIndex].value === 'uri') {
+        if (block[valueIndex + 1]?.value !== '(') continue;
+        valueIndex += 2;
+      }
+
+      const value = block[valueIndex];
+      if (value?.kind === 'string' && isTrustedGoogleMavenUrl(value.value)) return true;
+    }
+
+    index = end - 1;
+  }
+
+  return false;
 }
 
 /**
