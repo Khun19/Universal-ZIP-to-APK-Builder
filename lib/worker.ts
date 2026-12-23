@@ -917,6 +917,41 @@ function findGradleRepositoryBlocks(content: string): Array<{
   return blocks;
 }
 
+function hasGoogleMavenCentralMirrorInRepositoryScope(
+  content: string,
+  scope: { bodyStart: number; bodyEnd: number },
+  allScopes: Array<{ bodyStart: number; bodyEnd: number }>,
+): boolean {
+  // Exclude nested repositories blocks: each repository scope must prove its
+  // own mirror declaration rather than inheriting one from a child scope.
+  const nestedScopes = allScopes
+    .filter((candidate) =>
+      candidate.bodyStart > scope.bodyStart &&
+      candidate.bodyEnd < scope.bodyEnd
+    )
+    .filter((candidate, _index, candidates) =>
+      !candidates.some((other) =>
+        other !== candidate &&
+        other.bodyStart > scope.bodyStart &&
+        other.bodyEnd < candidate.bodyStart &&
+        other.bodyEnd > candidate.bodyEnd
+      )
+    )
+    .sort((left, right) => left.bodyStart - right.bodyStart);
+
+  let cursor = scope.bodyStart;
+  for (const nested of nestedScopes) {
+    if (nested.bodyStart > cursor &&
+        hasGoogleMavenCentralMirror(content.slice(cursor, nested.bodyStart))) {
+      return true;
+    }
+    cursor = Math.max(cursor, nested.bodyEnd);
+  }
+
+  return cursor < scope.bodyEnd &&
+    hasGoogleMavenCentralMirror(content.slice(cursor, scope.bodyEnd));
+}
+
 /**
  * Insert a trusted Maven Central mirror before existing repositories in the
  * generated Android Gradle project. Only executable, balanced repository
@@ -941,7 +976,9 @@ export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
       : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
 
     const insertions = findGradleRepositoryBlocks(content)
-      .filter((block) => !hasGoogleMavenCentralMirror(content.slice(block.bodyStart, block.bodyEnd)))
+      .filter((block, _index, allBlocks) =>
+        !hasGoogleMavenCentralMirrorInRepositoryScope(content, block, allBlocks)
+      )
       .map((block) => block.openingEnd)
       .sort((left, right) => right - left);
 
