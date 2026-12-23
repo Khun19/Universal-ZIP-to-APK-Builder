@@ -290,7 +290,7 @@ test('Copies the user debug keystore for custom native signing configs', () => {
 test('Recognizes wrapper distribution download failures for local Gradle fallback', () => {
   assert.strictEqual(
     isGradleWrapperBootstrapFailure({
-      message: 'Command failed: bash ./gradlew assembleDebug',
+      message: 'Command failed: ./gradlew assembleDebug',
       stdout: 'Downloading https://services.gradle.org/distributions/gradle-8.11.1-all.zip',
       stderr: 'java.net.ConnectException: Connection refused\nat org.gradle.wrapper.Install',
     }),
