@@ -211,7 +211,7 @@ If such files remain in the repository for compatibility, history, CI, or cleanu
 
 Do not create a competing backend, database, queue, Docker, or hosted architecture and present it as the canonical Builder architecture. GitHub Actions is the primary build executor, not a new product/backend layer.
 
-## Optional local / Termux restore path
+## Primary local Termux environment and optional local APK builds
 
 Routine canonical APK builds run through GitHub Actions on Ubuntu; a full local Android SDK is not required on the phone. Termux remains the primary local phone-first environment for setup, source inspection, diagnosis, recovery, and local-only tasks. Retain only the minimal Node.js/package-manager tools needed for those tasks, and install larger Android/framework toolchains only when a documented local task genuinely requires them. Any local APK build is separately labelled and must not replace the canonical CI artifact/provenance flow.
 
