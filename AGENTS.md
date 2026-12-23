@@ -41,15 +41,15 @@ The product has exactly three canonical layers:
 
 ### Primary build execution
 
-GitHub Actions on Ubuntu is the primary executor for the canonical GitHub CI/reproducible-build pipeline.
+GitHub Actions on Ubuntu is the primary executor for canonical builds, CI, and reproducible build verification.
 
-Termux remains the primary local execution environment for the phone-first workflow, as established by ADR 0001. It is used for:
-- Local development and diagnosis.
-- Environment setup and recovery.
-- Local troubleshooting and repository inspection.
-- Local builds and secondary validation where supported.
+Termux remains the primary local environment for the phone-first workflow, as established by ADR 0001. This describes the user's local development and device-side operating environment; it does not make Termux the canonical APK build executor or a prerequisite for routine builds. Use Termux for:
+- Phone-first setup and local development.
+- Repository inspection, diagnosis, and troubleshooting.
+- Environment recovery and explicitly requested local-only tasks.
+- Optional local build/validation when technically supported and useful.
 
-These roles are distinct: Ubuntu is primary for the canonical GitHub Actions pipeline; Termux is primary for local phone-first execution. Do not change either role without an explicitly approved architectural decision.
+Keep these scopes distinct: GitHub Actions on Ubuntu is the canonical build/CI executor; Termux is the primary local phone-first environment. Routine acceptance must not depend on a successful Termux build. Do not change either role without an explicitly approved architectural decision.
 
 ### Secondary/Legacy infrastructure
 
@@ -103,7 +103,7 @@ A generic AI response, implementer self-review, or CI result does not count as i
 
 ### Termux
 
-Secondary local development, diagnosis, recovery, and validation environment.
+Primary local phone-first environment for setup, development, diagnosis, and recovery under ADR 0001. Local APK builds are optional/exceptional and are not the canonical CI or reproducible-build path.
 
 ### GitHub
 
@@ -167,11 +167,11 @@ Use one milestone at a time.
 6. Run and record the post-implementation Goal Alignment & Deviation Audit; resolve any deviation before committing.
 7. Commit and push the implementation branch when authorized.
 8. Record the exact commit SHA.
-8. Obtain independent review.
-9. Fix required findings and repeat review.
-10. Run required GitHub Actions against the exact final commit.
-11. Collect artifact and validation evidence.
-12. Report results and stop for the user's PASS/FAIL decision.
+9. Obtain independent review.
+10. Fix required findings and repeat review.
+11. Run required GitHub Actions against the exact final commit.
+12. Collect artifact and validation evidence.
+13. Report results and stop for the user's PASS/FAIL decision.
 
 The user is the milestone acceptance gate:
 - **PASS:** The user authorizes proceeding to the next milestone.
