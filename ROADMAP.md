@@ -36,7 +36,7 @@ One milestone at a time. GitHub Actions on Ubuntu is the canonical and routine A
 8. Run and inspect the applicable GitHub Actions checks for the exact candidate commit; record the workflow/run IDs and relevant logs.
 9. Verify that the artifact came from that exact commit and fixture; record APK path/name, size, package identity where applicable, SHA-256, and provenance.
 10. For runtime-sensitive criteria, download that exact artifact and install/test it on a real Android device. Do not substitute a prior run's APK.
-11. Use local Termux execution only when the task specifically requires local diagnosis/recovery or the relevant CI path is unavailable; record why it was needed.
+11. Use Termux as the primary local phone-first environment for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only validation. Run a local Termux APK build only when the task specifically requires a local-only build or a check unavailable in CI; record why it was needed and keep its evidence separate from canonical CI.
 12. Record evidence: branch, commit SHA, fixture SHA-256, runner/toolchain, workflow/run ID, result, APK size/SHA-256, device/runtime result, and limitations.
 13. **PASS** only when every mandatory criterion passes and the goal-alignment audit is **ALIGNED**.
 14. **FAIL** stays on the same milestone and requires a root-cause fix and re-test.
