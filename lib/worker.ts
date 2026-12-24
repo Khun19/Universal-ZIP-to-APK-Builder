@@ -780,7 +780,41 @@ function tokenizeGradle(content: string): GradleToken[] {
     }
 
     // Groovy dollar-slashy strings begin with $/ and end with /$.
-    if (current === '      const tokenStart = index;
+    if (current === '$' && next === '/') {
+      const tokenStart = index;
+      index += 2;
+      let value = '';
+      while (index < content.length) {
+        if (content[index] === '/' && content[index + 1] === '$') { index += 2; break; }
+        if (content[index] === '$' && content[index + 1] === '$') { value += '$'; index += 2; }
+        else { value += content[index]; index += 1; }
+      }
+      tokens.push({ kind: 'string', value, start: tokenStart, end: index });
+      continue;
+    }
+
+    // Slashy strings are recognized only where Groovy expects an expression.
+    if (current === '/') {
+      const previous = tokens[tokens.length - 1];
+      const expressionPrefix = !previous ||
+        (previous.kind === 'punctuation' && '=([{,:;!&|?~'.includes(previous.value)) ||
+        (previous.kind === 'identifier' && ['return', 'case', 'throw', 'in', 'instanceof', 'assert', 'yield'].includes(previous.value));
+      if (expressionPrefix) {
+        const tokenStart = index;
+        index += 1;
+        let value = '';
+        while (index < content.length) {
+          if (content[index] === '\\' && index + 1 < content.length) { value += content[index + 1]; index += 2; }
+          else if (content[index] === '/') { index += 1; break; }
+          else { value += content[index]; index += 1; }
+        }
+        tokens.push({ kind: 'string', value, start: tokenStart, end: index });
+        continue;
+      }
+    }
+
+    if (current === "'" || current === '"') {
+      const tokenStart = index;
       const quote = current;
       const triple = content.slice(index, index + 3) === quote.repeat(3);
       index += triple ? 3 : 1;
