@@ -135,11 +135,11 @@ Where practical, validate across:
 
 | Environment | Purpose |
 |---|---|
-| Local development | Fast engineering feedback |
-| Termux | Phone/local Android build workflow |
-| Docker Android builder | Reproducibility/isolation |
-| GitHub Actions | CI verification |
-| Real Android device | Runtime truth |
+| Local development | Fast engineering feedback and focused tests |
+| Termux | Primary phone-first local environment for setup, diagnosis, recovery, and optional local-only validation; not the canonical APK build executor |
+| GitHub Actions (Ubuntu) | Canonical build executor, CI verification, and reproducible-build evidence |
+| Docker Android builder | Legacy/optional isolation path only; not a canonical validation environment and requires explicit architectural approval before use |
+| Real Android device | Physical installation and runtime truth; separate from CI/emulator evidence |
 
 ## Regression Policy
 
