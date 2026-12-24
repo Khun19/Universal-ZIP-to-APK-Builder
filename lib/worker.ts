@@ -778,6 +778,4373 @@ function tokenizeGradle(content: string): GradleToken[] {
       index = Math.min(content.length, index + 2);
       continue;
     }
+
+    // Groovy dollar-slashy strings begin with $/ and end with /$.
+    if (current === '
+      const tokenStart = index;
+      const quote = current;
+      const triple = content.slice(index, index + 3) === quote.repeat(3);
+      index += triple ? 3 : 1;
+      let value = '';
+      while (index < content.length) {
+        if (triple && content.slice(index, index + 3) === quote.repeat(3)) {
+          index += 3;
+          break;
+        }
+        if (!triple && content[index] === quote) {
+          index += 1;
+          break;
+        }
+        if (content[index] === '\\' && index + 1 < content.length) {
+          value += content[index + 1];
+          index += 2;
+        } else {
+          value += content[index];
+          index += 1;
+        }
+      }
+      tokens.push({ kind: 'string', value, start: tokenStart, end: index });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(current)) {
+      const tokenStart = index;
+      index += 1;
+      while (index < content.length && /[A-Za-z0-9_$]/.test(content[index])) index += 1;
+      tokens.push({ kind: 'identifier', value: content.slice(tokenStart, index), start: tokenStart, end: index });
+      continue;
+    }
+
+    tokens.push({ kind: 'punctuation', value: current, start: index, end: index + 1 });
+    index += 1;
+  }
+
+  return tokens;
+}
+
+function isTrustedGoogleMavenUrl(candidate: string): boolean {
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
+      parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A mirror counts only when its URL is a literal value assigned to url
+ * inside an executable Maven declaration. Comments, unrelated strings,
+ * mavenCentral(), and attacker-controlled hosts do not qualify.
+ */
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const tokens = tokenizeGradle(content);
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    if (tokens[index].kind !== 'identifier' || tokens[index].value !== 'maven') continue;
+    if (tokens[index + 1].value !== '{') continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const block = tokens.slice(index + 2, end - 1);
+    // Gradle applies the last url assignment in a Maven repository block.
+    // A later dynamic/non-literal assignment must invalidate an earlier
+    // trusted literal rather than being ignored.
+    let effectiveUrl: string | undefined;
+    let sawUrlAssignment = false;
+    for (let cursor = 0; cursor < block.length; cursor += 1) {
+      if (block[cursor].kind !== 'identifier' || block[cursor].value !== 'url') continue;
+      if (cursor > 0 && block[cursor - 1].value === '.') continue;
+
+      let valueIndex = cursor + 1;
+      if (block[valueIndex]?.value === '=') valueIndex += 1;
+      if (block[valueIndex]?.kind === 'identifier' && block[valueIndex].value === 'uri') {
+        if (block[valueIndex + 1]?.value !== '(') {
+          sawUrlAssignment = true;
+          effectiveUrl = undefined;
+          continue;
+        }
+        valueIndex += 2;
+      }
+
+      const value = block[valueIndex];
+      sawUrlAssignment = true;
+      effectiveUrl = value?.kind === 'string' ? value.value : undefined;
+    }
+
+    if (sawUrlAssignment && effectiveUrl && isTrustedGoogleMavenUrl(effectiveUrl)) return true;
+    index = end - 1;
+  }
+
+  return false;
+}
+
+/**
+ * Find executable repositories { ... } blocks. Token positions come from the
+ * comment/string-aware lexer, so commented examples and string contents are
+ * never considered insertion targets. Nested project scopes are all retained.
+ */
+function findGradleRepositoryBlocks(content: string): Array<{
+  openingEnd: number;
+  bodyStart: number;
+  bodyEnd: number;
+}> {
+  const tokens = tokenizeGradle(content);
+  const blocks: Array<{ openingEnd: number; bodyStart: number; bodyEnd: number }> = [];
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    const name = tokens[index];
+    const opening = tokens[index + 1];
+    if (
+      name.kind !== 'identifier' ||
+      name.value !== 'repositories' ||
+      opening.value !== '{'
+    ) continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const closing = tokens[end - 1];
+    blocks.push({
+      openingEnd: opening.end,
+      bodyStart: opening.end,
+      bodyEnd: closing.start,
+    });
+    index += 1;
+  }
+
+  return blocks;
+}
+
+function hasGoogleMavenCentralMirrorInRepositoryScope(
+  content: string,
+  scope: { bodyStart: number; bodyEnd: number },
+  allScopes: Array<{ bodyStart: number; bodyEnd: number }>,
+): boolean {
+  // Exclude nested repositories blocks: each repository scope must prove its
+  // own mirror declaration rather than inheriting one from a child scope.
+  const nestedScopes = allScopes
+    .filter((candidate) =>
+      candidate.bodyStart > scope.bodyStart &&
+      candidate.bodyEnd < scope.bodyEnd
+    )
+    .filter((candidate, _index, candidates) =>
+      !candidates.some((other) =>
+        other !== candidate &&
+        other.bodyStart > scope.bodyStart &&
+        other.bodyEnd < candidate.bodyStart &&
+        other.bodyEnd > candidate.bodyEnd
+      )
+    )
+    .sort((left, right) => left.bodyStart - right.bodyStart);
+
+  let cursor = scope.bodyStart;
+  for (const nested of nestedScopes) {
+    if (nested.bodyStart > cursor &&
+        hasGoogleMavenCentralMirror(content.slice(cursor, nested.bodyStart))) {
+      return true;
+    }
+    cursor = Math.max(cursor, nested.bodyEnd);
+  }
+
+  return cursor < scope.bodyEnd &&
+    hasGoogleMavenCentralMirror(content.slice(cursor, scope.bodyEnd));
+}
+
+/**
+ * Insert a trusted Maven Central mirror before existing repositories in the
+ * generated Android Gradle project. Only executable, balanced repository
+ * blocks are edited; comments and strings are ignored by the lexer.
+ */
+export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
+  const files = [
+    path.join(androidProjectPath, 'settings.gradle'),
+    path.join(androidProjectPath, 'settings.gradle.kts'),
+    path.join(androidProjectPath, 'build.gradle'),
+    path.join(androidProjectPath, 'build.gradle.kts'),
+    path.join(androidProjectPath, 'app', 'build.gradle'),
+    path.join(androidProjectPath, 'app', 'build.gradle.kts'),
+  ];
+  let updated = false;
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) continue;
+    const content = fs.readFileSync(filePath, 'utf8');
+    const kotlinDsl = filePath.endsWith('.kts');
+    const repository = kotlinDsl
+      ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+      : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
+
+    const insertions = findGradleRepositoryBlocks(content)
+      .filter((block, _index, allBlocks) =>
+        !hasGoogleMavenCentralMirrorInRepositoryScope(content, block, allBlocks)
+      )
+      .map((block) => block.openingEnd)
+      .sort((left, right) => right - left);
+
+    let next = content;
+    for (const position of insertions) {
+      next = next.slice(0, position) + '\n        ' + repository + next.slice(position);
+    }
+    if (next !== content) {
+      fs.writeFileSync(filePath, next);
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+function getGradleEnvironment(androidProjectPath: string): NodeJS.ProcessEnv {
+  const requiredVersion = detectProjectJavaVersion(androidProjectPath);
+
+  // Use the project's required JDK when it is installed.
+  // If Java 21 is required but unavailable, fall back to Java 17 only so
+  // the actual Gradle/Javac error is preserved instead of failing silently.
+  const selectedHome =
+    findJavaHome(requiredVersion) ??
+    (requiredVersion === 21 ? findJavaHome(17) : undefined);
+
+  if (!selectedHome) return process.env;
+
+  return {
+    ...process.env,
+    JAVA_HOME: selectedHome,
+    PATH: `${path.join(selectedHome, 'bin')}${path.delimiter}${process.env.PATH || ''}`,
+  };
+}
+export function isGradleJavaCompatibilityFailure(error: unknown): boolean {
+  const text = commandErrorText(error);
+  return /Unsupported class file major version|requires Java .* to run|Could not determine java version/i.test(text);
+}
+
+function shellQuote(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+export interface FlutterExecutor {
+  mode: 'native' | 'ubuntu-proot';
+  commandPrefix: string;
+  displayCommand: string;
+  executable: string;
+  prefixArgs: string[];
+}
+
+/**
+ * Resolve a Flutter executable that can actually run in the current Termux
+ * environment. A Flutter checkout can exist on the Termux filesystem while
+ * its bundled Dart ELF cannot execute there. In that case use the working
+ * Ubuntu PRoot Flutter SDK instead of repeatedly invoking the broken host
+ * SDK.
+ */
+async function resolveFlutterExecutor(projectPath: string): Promise<FlutterExecutor> {
+  const prootDistro = process.env.FLUTTER_PROOT_DISTRO || 'ubuntu';
+  const prootFlutter = process.env.FLUTTER_PROOT_PATH || '/opt/flutter/bin/flutter';
+
+  try {
+    await execAsync('command -v flutter', { cwd: projectPath, timeout: 5_000, maxBuffer: 64 * 1024 });
+    const dartPath = path.join(process.env.HOME || '', 'flutter', 'bin', 'cache', 'dart-sdk', 'bin', 'dart');
+
+    // Termux Flutter commonly leaves a script on PATH even when the bundled
+    // Dart ELF is not executable. Prefer the known-good Ubuntu PRoot SDK when
+    // that broken-Dart signature is present.
+    if (dartPath && fs.existsSync(dartPath)) {
+      try {
+        await execAsync('timeout 12s flutter --version', {
+          cwd: projectPath,
+          timeout: 15_000,
+          maxBuffer: 128 * 1024,
+        });
+        return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+      } catch {
+        // Fall through to the Ubuntu PRoot Flutter SDK.
+      }
+    } else {
+      return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+    }
+  } catch {
+    // No native Flutter command; try the configured Ubuntu PRoot SDK.
+  }
+
+  try {
+    await execAsync(
+      'proot-distro login ' + shellQuote(prootDistro) + ' -- ' + shellQuote(prootFlutter) + ' --version',
+      { cwd: projectPath, timeout: 30_000, maxBuffer: 128 * 1024 },
+    );
+  } catch (error) {
+    throw new Error(
+      'No runnable Flutter SDK found. Native Termux Flutter is unavailable/broken and ' +
+      prootDistro + ':' + prootFlutter + ' could not be executed: ' + commandErrorText(error),
+    );
+  }
+
+  const inner = [
+    'export ANDROID_HOME=/opt/android-sdk',
+    'export ANDROID_SDK_ROOT=/opt/android-sdk',
+    'if command -v java >/dev/null 2>&1; then export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"; fi',
+    'cd ' + shellQuote(projectPath),
+    shellQuote(prootFlutter) + ' "$@"',
+  ].join('; ');
+
+  return {
+    mode: 'ubuntu-proot',
+    commandPrefix: 'proot-distro login ' + shellQuote(prootDistro) + ' -- sh -lc ' + shellQuote(inner) + ' --',
+    displayCommand: 'proot-distro login ' + prootDistro + ' -- ' + prootFlutter,
+    executable: 'proot-distro',
+    prefixArgs: ['login', prootDistro, '--', 'sh', '-lc', inner, '--'],
+  };
+}
+
+export function flutterCommand(executor: FlutterExecutor, command: string | string[]): string {
+  if (typeof command === 'string') {
+    // These call sites use fixed, application-authored Flutter subcommands.
+    if (executor.mode === 'native') return executor.commandPrefix + ' ' + command;
+    return executor.commandPrefix + ' ' + command.split(' ').map(shellQuote).join(' ');
+  }
+
+  // Keep each argument distinct and quote it for both native-shell and PRoot
+  // execution. In particular, generated filesystem paths must never be
+  // concatenated into a shell command as raw user-influenced text.
+  return executor.commandPrefix + ' ' + command.map(shellQuote).join(' ');
+}
+
+export async function executeBuildJob(
+  projectPath: string,
+  strategy: BuildStrategy,
+  appName?: string,
+): Promise<BuildJobResult> {
+  const logs: string[] = [];
+  let syncedAndroidProjectPath: string | undefined;
+
+  if (strategy.strategyName === 'unknown') {
+    return {
+      success: false,
+      logs: ['Error: Unknown build strategy.'],
+      error: 'Invalid strategy'
+    };
+  }
+
+  try {
+    if (!fs.existsSync(projectPath)) {
+      fs.mkdirSync(projectPath, { recursive: true });
+    }
+
+    logs.push(`Starting build execution for strategy: ${strategy.strategyName}`);
+
+    // If Web Wrapper strategy, build web app first then inject Android template
+    if (strategy.strategyName === 'web-wrapper') {
+      logs.push('Building web application before Android wrapper...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested web project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      logs.push('Injecting Android WebView Wrapper Template...');
+      injectAndroidWrapper(
+        projectPath,
+        webBuild.outputDir,
+        appName || 'GeneratedApp',
+      );
+      logs.push('Android WebView template successfully generated.');
+    }
+
+    if (strategy.strategyName === 'capacitor') {
+      logs.push('Building Capacitor web assets before Android sync...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested Capacitor project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Capacitor web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      try {
+        const syncResult = await syncCapacitorAndroid(webProjectPath);
+        logs.push(...syncResult.logs);
+        syncedAndroidProjectPath = syncResult.androidProjectPath;
+        logs.push(`Capacitor Android project ready at ${syncedAndroidProjectPath}.`);
+      } catch (syncError: any) {
+        const error = `Capacitor Android sync failed: ${syncError.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const packageJsonPath = path.join(projectPath, 'package.json');
+      let packageJson: Record<string, unknown> = {};
+      try {
+        packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as Record<string, unknown>;
+      } catch (error: any) {
+        const message = `React Native dependency setup failed: ${error.message}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const dependencies = {
+        ...((packageJson.dependencies as Record<string, unknown> | undefined) ?? {}),
+        ...((packageJson.devDependencies as Record<string, unknown> | undefined) ?? {}),
+      };
+      // app.json is also used by plain React Native projects and is not
+      // sufficient evidence that Expo is installed. Only invoke Expo prebuild
+      // when the project explicitly declares the Expo runtime dependency.
+      const usesExpo = typeof dependencies.expo === 'string';
+
+      const installPlan = nodeInstallCommand(projectPath);
+      logs.push(
+        `Installing React Native dependencies from ${installPlan.cwd}: ${installPlan.command}`,
+      );
+      try {
+        const installResult = await execAsync(installPlan.command, {
+          cwd: installPlan.cwd,
+          timeout: BUILD_TIMEOUT_MS,
+          env: process.env,
+        });
+        if (installResult.stdout) logs.push(`[Dependency stdout]: ${installResult.stdout.slice(-4000)}`);
+        if (installResult.stderr) logs.push(`[Dependency stderr]: ${installResult.stderr.slice(-2000)}`);
+      } catch (installError: any) {
+        const message = `React Native dependency installation failed: ${commandErrorText(installError)}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && usesExpo) {
+        logs.push('Expo Android project missing; running local Expo prebuild.');
+        try {
+          const prebuild = await execAsync('npx expo prebuild --platform android --no-install --non-interactive', {
+            cwd: projectPath,
+            timeout: BUILD_TIMEOUT_MS,
+            env: process.env,
+          });
+          if (prebuild.stdout) logs.push(`[Expo prebuild stdout]: ${prebuild.stdout.slice(-4000)}`);
+          if (prebuild.stderr) logs.push(`[Expo prebuild stderr]: ${prebuild.stderr.slice(-2000)}`);
+        } catch (prebuildError: any) {
+          const message = `Expo Android prebuild failed: ${commandErrorText(prebuildError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && !usesExpo) {
+        logs.push('Bare React Native Android platform missing; generating it with the version-pinned React Native Community CLI.');
+        try {
+          const generated = await generateReactNativeAndroidScaffold(
+            projectPath,
+            dependencies['react-native'],
+          );
+          logs.push(`Generated Android platform with React Native ${generated.reactNativeVersion} / Community CLI ${generated.cliVersion} at ${generated.androidPath}.`);
+        } catch (scaffoldError: any) {
+          const message = `Bare React Native Android scaffold generation failed: ${commandErrorText(scaffoldError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath)) {
+        const message = usesExpo
+          ? 'Expo prebuild completed without producing an Android Gradle project.'
+          : 'Bare React Native scaffold generation completed without producing a usable Android Gradle project.';
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const reactNativeAndroidProject = findAndroidProjectRoot(projectPath);
+      if (reactNativeAndroidProject) {
+        ensureReactNativeHermesCommand(projectPath, reactNativeAndroidProject, logs);
+        ensureReactNativeTermuxCmakeTooling(projectPath, reactNativeAndroidProject, logs);
+        const reactNativeMirrorUpdated = ensureMavenCentralMirror(reactNativeAndroidProject);
+        logs.push(`React Native Gradle mirror setup: ${reactNativeMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      }
+      if (reactNativeAndroidProject && !fs.existsSync(path.join(reactNativeAndroidProject, 'gradlew'))) {
+        const reactNativePluginRoot = path.join(projectPath, 'node_modules', '@react-native', 'gradle-plugin');
+        const pluginWrapper = path.join(reactNativePluginRoot, 'gradlew');
+        const pluginWrapperDir = path.join(reactNativePluginRoot, 'gradle');
+        if (fs.existsSync(pluginWrapper) && fs.existsSync(pluginWrapperDir)) {
+          fs.copyFileSync(pluginWrapper, path.join(reactNativeAndroidProject, 'gradlew'));
+          fs.cpSync(pluginWrapperDir, path.join(reactNativeAndroidProject, 'gradle'), { recursive: true, force: true });
+          fs.chmodSync(path.join(reactNativeAndroidProject, 'gradlew'), 0o755);
+          logs.push('Using the React Native Gradle plugin wrapper for a compatible Gradle toolchain.');
+        }
+      }
+      logs.push('React Native project dependencies are ready for the Android Gradle build.');
+    }
+
+    // Flutter projects must be built through the Flutter CLI so Flutter owns
+    // Android project configuration, plugin resolution, and the Gradle invocation.
+    // Do not route Flutter through the generic Gradle strategy.
+    if (strategy.strategyName === 'flutter') {
+      const flutterAndroidPath = path.join(projectPath, 'android');
+
+      let flutterExecutor: FlutterExecutor;
+      try {
+        flutterExecutor = await resolveFlutterExecutor(projectPath);
+      } catch (resolveErr: any) {
+        const error = resolveErr.message || 'Flutter SDK could not be resolved.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      if (flutterExecutor.mode === 'ubuntu-proot') {
+        logs.push('Native Termux Flutter is not runnable; using Ubuntu PRoot Flutter SDK.');
+        logs.push('Flutter PRoot SDK: /opt/flutter/bin/flutter');
+        logs.push('Flutter Android SDK: /opt/android-sdk');
+      } else {
+        logs.push('Using the native Flutter SDK.');
+      }
+
+      try {
+        if (!fs.existsSync(flutterAndroidPath)) {
+          logs.push(
+            'Flutter Android platform missing; generating it with flutter create --platforms=android.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else if (!isFlutterAndroidProjectCompatible(flutterAndroidPath)) {
+          logs.push(
+            'Existing Flutter Android platform is unsupported by the installed Flutter SDK.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else {
+          logs.push('Existing Flutter Android platform is Flutter-compatible.');
+        }
+      } catch (flutterCreateErr: any) {
+        const error = 'Flutter Android platform generation/recovery failed: ' + flutterCreateErr.message;
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+
+      if (!fs.existsSync(path.join(projectPath, 'android', 'app'))) {
+        const error = 'Flutter Android platform is not available after compatibility recovery: android/app is missing.';
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+      const flutterAndroidProjectPath = path.join(projectPath, 'android');
+      const flutterMirrorUpdated = ensureMavenCentralMirror(flutterAndroidProjectPath);
+      logs.push(`Flutter Gradle mirror setup: ${flutterMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+      const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
+
+      if (sdkPath) {
+        fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+        logs.push('Generated local.properties from ANDROID_HOME.');
+      }
+
+      if (ensureAapt2Override(flutterAndroidProjectPath)) {
+        logs.push(
+          `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+        );
+      }
+
+      const flutterEnvironment = getGradleEnvironment(flutterAndroidProjectPath);
+      logs.push(`Flutter Android build environment: JAVA_HOME=${flutterEnvironment.JAVA_HOME || 'default'}`);
+
+      const flutterPubGetCommand = flutterCommand(flutterExecutor, 'pub get');
+      const flutterBuildCommand = flutterCommand(flutterExecutor, 'build apk --debug');
+      logs.push(`Executing Flutter command: ${flutterExecutor.displayCommand} pub get && ${flutterExecutor.displayCommand} build apk --debug`);
+
+      try {
+        const { stdout, stderr } = await execAsync(flutterPubGetCommand + ' && ' + flutterBuildCommand, {
+          cwd: projectPath,
+          timeout: BUILD_TIMEOUT_MS,
+          env: flutterEnvironment,
+        });
+        if (stdout) logs.push(`[Flutter Output]: ${stdout.slice(-4000)}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr.slice(-2000)}`);
+      } catch (flutterErr: any) {
+        const stdout = flutterErr.stdout ? String(flutterErr.stdout).slice(-4000) : '';
+        const stderr = flutterErr.stderr ? String(flutterErr.stderr).slice(-4000) : '';
+        logs.push(`[Flutter Failure]: ${flutterErr.message}`);
+        if (stdout) logs.push(`[Flutter Output]: ${stdout}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Flutter APK build failed: ${flutterErr.message}`,
+        };
+      }
+
+      const flutterApks = findApks(path.join(projectPath, 'build', 'app', 'outputs', 'flutter-apk'));
+      if (!flutterApks.length) {
+        const error = 'Flutter completed without errors but no APK was found in build/app/outputs/flutter-apk/.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      const apkPath = flutterApks.find(p => p.endsWith('app-debug.apk')) ?? flutterApks.find(p => p.includes('debug')) ?? flutterApks[0];
+
+      let validated: { size: number; sha256: string };
+      try {
+        validated = await assertRealApk(apkPath);
+      } catch (validationErr: any) {
+        logs.push(`Error: ${validationErr.message}`);
+        return { success: false, logs, error: validationErr.message };
+      }
+
+      logs.push(
+        `Build finished. Verified real Flutter APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`,
+      );
+
+      return {
+        success: true,
+        logs,
+        outputPath: apkPath,
+      };
+    }
+    const androidProjectPath =
+      syncedAndroidProjectPath && fs.existsSync(path.join(syncedAndroidProjectPath, 'app'))
+        ? syncedAndroidProjectPath
+        : findAndroidProjectRoot(projectPath);
+    if (!androidProjectPath) {
+      const error =
+        'No Android Gradle project with an app/ module was found.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // A real native Android build requires an app/ module to exist.
+    // If it doesn't, there is nothing to build — fail honestly instead
+    // of pretending a build happened.
+    const appDir = path.join(androidProjectPath, 'app');
+    if (!fs.existsSync(appDir)) {
+      const error = 'No Android app module (app/) found — cannot run a Gradle build.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    const androidMirrorUpdated = ensureMavenCentralMirror(androidProjectPath);
+    logs.push(`Android Gradle mirror setup: ${androidMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+
+    const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+    const localPropertiesPath = path.join(
+      androidProjectPath,
+      'local.properties',
+    );
+    if (sdkPath && !fs.existsSync(localPropertiesPath)) {
+      fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+      logs.push('Generated local.properties from ANDROID_HOME.');
+    }
+
+    if (ensureAapt2Override(androidProjectPath)) {
+      logs.push(
+        `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+      );
+    } else {
+      logs.push(
+        'AAPT2 override not applied because the configured AAPT2 binary was not found.',
+      );
+    }
+
+    if (ensureReferencedDebugKeystore(androidProjectPath)) {
+      logs.push(
+        'Referenced debug.keystore was made available at the Gradle project root.',
+      );
+    }
+
+    const gradlewPath = path.join(androidProjectPath, 'gradlew');
+    let gradleCommand = 'gradle';
+
+    if (fs.existsSync(gradlewPath)) {
+      try {
+        fs.chmodSync(gradlewPath, 0o755);
+      } catch {
+        // Non-fatal: chmod can fail on some filesystems; bash below can still
+        // execute a readable wrapper script.
+      }
+      gradleCommand = 'bash ./gradlew';
+      logs.push('Using the project Gradle Wrapper.');
+    } else {
+      // Do not generate a wrapper with a hard-coded version. Android projects
+      // may require a newer Gradle than the builder template, especially when
+      // they use a newer Android Gradle Plugin. The installed Gradle version
+      // is the user's explicit build environment and is used as-is.
+      logs.push(
+        'gradlew not found — using the installed Gradle version without generating a wrapper.',
+      );
+      try {
+        const { stdout } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = stdout
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(`Installed Gradle detected: ${versionLine?.trim() || 'unknown version'}`);
+      } catch (gradleErr: any) {
+        const error = `No project Gradle Wrapper and installed Gradle is unavailable: ${gradleErr.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    const command = `${gradleCommand} assembleDebug --no-daemon --stacktrace`;
+    logs.push(`Executing Gradle command: ${command}`);
+    const gradleEnvironment =
+      strategy.strategyName === 'react-native' || gradleCommand === 'bash ./gradlew'
+        ? getGradleEnvironment(androidProjectPath)
+        : process.env;
+    if (gradleEnvironment.JAVA_HOME !== process.env.JAVA_HOME) {
+      logs.push(`Using Gradle Java runtime: ${gradleEnvironment.JAVA_HOME}`);
+    }
+    try {
+      const { stdout, stderr } = await execAsync(command, {
+        cwd: androidProjectPath,
+        timeout: BUILD_TIMEOUT_MS,
+        env: gradleEnvironment,
+      });
+      if (stdout) logs.push(`[Gradle Output]: ${stdout.slice(-2000)}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr.slice(-1000)}`);
+    } catch (cmdErr: any) {
+      const stdout = cmdErr.stdout ? String(cmdErr.stdout).slice(-2000) : '';
+      const stderr = cmdErr.stderr ? String(cmdErr.stderr).slice(-2000) : '';
+      logs.push(`[Gradle Failure]: ${cmdErr.message}`);
+      if (stdout) logs.push(`[Gradle Output]: ${stdout}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr}`);
+
+      // A project Gradle wrapper may be present but unusable because its
+      // distribution is not cached or cannot be downloaded on Termux.
+      // Preserve wrapper-first behavior, but recover with the installed
+      // Gradle only for an identifiable wrapper bootstrap/network failure.
+      if (
+        !isGradleWrapperBootstrapFailure(cmdErr) &&
+        !isGradleJavaCompatibilityFailure(cmdErr)
+      ) {
+        return {
+          success: false,
+          logs,
+          error: `Gradle build failed: ${cmdErr.message}`,
+        };
+      }
+
+      logs.push(
+        'Gradle Wrapper bootstrap failed; checking the installed Gradle fallback.',
+      );
+
+      try {
+        const { stdout: versionOutput } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = versionOutput
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(
+          `Installed Gradle fallback available: ${versionLine?.trim() || 'unknown version'}`,
+        );
+
+        const fallbackCommand = 'gradle assembleDebug --no-daemon --stacktrace';
+        logs.push(`Executing fallback Gradle command: ${fallbackCommand}`);
+        const fallbackResult = await execAsync(fallbackCommand, {
+          cwd: androidProjectPath,
+          timeout: BUILD_TIMEOUT_MS,
+        });
+        if (fallbackResult.stdout) {
+          logs.push(`[Fallback Gradle Output]: ${String(fallbackResult.stdout).slice(-2000)}`);
+        }
+        if (fallbackResult.stderr) {
+          logs.push(`[Fallback Gradle Stderr]: ${String(fallbackResult.stderr).slice(-1000)}`);
+        }
+        logs.push('Installed Gradle fallback completed successfully.');
+      } catch (fallbackErr: any) {
+        const fallbackStdout = fallbackErr.stdout
+          ? String(fallbackErr.stdout).slice(-2000)
+          : '';
+        const fallbackStderr = fallbackErr.stderr
+          ? String(fallbackErr.stderr).slice(-2000)
+          : '';
+        logs.push(`[Fallback Gradle Failure]: ${fallbackErr.message}`);
+        if (fallbackStdout) logs.push(`[Fallback Gradle Output]: ${fallbackStdout}`);
+        if (fallbackStderr) logs.push(`[Fallback Gradle Stderr]: ${fallbackStderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Gradle wrapper and installed Gradle fallback failed: ${fallbackErr.message}`,
+        };
+      }
+    }
+
+    // Locate the actual APK produced by Gradle. Do not assume a filename —
+    // search the real output tree.
+    const apks = findApks(path.join(androidProjectPath, 'app/build/outputs/apk'));
+    if (!apks.length) {
+      const error = 'Gradle finished without errors but no APK was found in app/build/outputs/apk/. The build did not actually produce an artifact.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // Prefer a debug APK if multiple were produced (e.g. flavors).
+    const apkPath = apks.find(p => p.includes('debug')) ?? apks[0];
+
+    let validated: { size: number; sha256: string };
+    try {
+      validated = await assertRealApk(apkPath);
+    } catch (validationErr: any) {
+      logs.push(`Error: ${validationErr.message}`);
+      return { success: false, logs, error: validationErr.message };
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const propertiesPath = path.join(androidProjectPath, 'gradle.properties');
+      const properties = fs.existsSync(propertiesPath)
+        ? fs.readFileSync(propertiesPath, 'utf8')
+        : '';
+      const hermesEnabled = /^hermesEnabled\s*=\s*true\s*$/im.test(properties);
+
+      try {
+        const nativeLibraries = await validateReactNativeApkNativeRuntime(
+          apkPath,
+          hermesEnabled,
+        );
+        logs.push(
+          `React Native native runtime artifact check passed: ${nativeLibraries.join(', ')} (arm64-v8a).`,
+        );
+      } catch (runtimeArtifactError: any) {
+        const error = runtimeArtifactError.message || String(runtimeArtifactError);
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    logs.push(
+      `Build finished. Verified real APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`
+    );
+
+    return {
+      success: true,
+      logs,
+      outputPath: apkPath
+    };
+  } catch (err: any) {
+    logs.push(`Fatal build failure: ${err.message}`);
+    return {
+      success: false,
+      logs,
+      error: err.message
+    };
+  }
+}
+ && next === '/') {
+      const tokenStart = index;
+      index += 2;
+      let value = '';
+      while (index < content.length) {
+        if (content[index] === '/' && content[index + 1] === '
+      const tokenStart = index;
+      const quote = current;
+      const triple = content.slice(index, index + 3) === quote.repeat(3);
+      index += triple ? 3 : 1;
+      let value = '';
+      while (index < content.length) {
+        if (triple && content.slice(index, index + 3) === quote.repeat(3)) {
+          index += 3;
+          break;
+        }
+        if (!triple && content[index] === quote) {
+          index += 1;
+          break;
+        }
+        if (content[index] === '\\' && index + 1 < content.length) {
+          value += content[index + 1];
+          index += 2;
+        } else {
+          value += content[index];
+          index += 1;
+        }
+      }
+      tokens.push({ kind: 'string', value, start: tokenStart, end: index });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(current)) {
+      const tokenStart = index;
+      index += 1;
+      while (index < content.length && /[A-Za-z0-9_$]/.test(content[index])) index += 1;
+      tokens.push({ kind: 'identifier', value: content.slice(tokenStart, index), start: tokenStart, end: index });
+      continue;
+    }
+
+    tokens.push({ kind: 'punctuation', value: current, start: index, end: index + 1 });
+    index += 1;
+  }
+
+  return tokens;
+}
+
+function isTrustedGoogleMavenUrl(candidate: string): boolean {
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
+      parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A mirror counts only when its URL is a literal value assigned to url
+ * inside an executable Maven declaration. Comments, unrelated strings,
+ * mavenCentral(), and attacker-controlled hosts do not qualify.
+ */
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const tokens = tokenizeGradle(content);
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    if (tokens[index].kind !== 'identifier' || tokens[index].value !== 'maven') continue;
+    if (tokens[index + 1].value !== '{') continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const block = tokens.slice(index + 2, end - 1);
+    for (let cursor = 0; cursor < block.length; cursor += 1) {
+      if (block[cursor].kind !== 'identifier' || block[cursor].value !== 'url') continue;
+      if (cursor > 0 && block[cursor - 1].value === '.') continue;
+
+      let valueIndex = cursor + 1;
+      if (block[valueIndex]?.value === '=') valueIndex += 1;
+      if (block[valueIndex]?.kind === 'identifier' && block[valueIndex].value === 'uri') {
+        if (block[valueIndex + 1]?.value !== '(') continue;
+        valueIndex += 2;
+      }
+
+      const value = block[valueIndex];
+      if (value?.kind === 'string' && isTrustedGoogleMavenUrl(value.value)) return true;
+    }
+
+    index = end - 1;
+  }
+
+  return false;
+}
+
+/**
+ * Find executable repositories { ... } blocks. Token positions come from the
+ * comment/string-aware lexer, so commented examples and string contents are
+ * never considered insertion targets. Nested project scopes are all retained.
+ */
+function findGradleRepositoryBlocks(content: string): Array<{
+  openingEnd: number;
+  bodyStart: number;
+  bodyEnd: number;
+}> {
+  const tokens = tokenizeGradle(content);
+  const blocks: Array<{ openingEnd: number; bodyStart: number; bodyEnd: number }> = [];
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    const name = tokens[index];
+    const opening = tokens[index + 1];
+    if (
+      name.kind !== 'identifier' ||
+      name.value !== 'repositories' ||
+      opening.value !== '{'
+    ) continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const closing = tokens[end - 1];
+    blocks.push({
+      openingEnd: opening.end,
+      bodyStart: opening.end,
+      bodyEnd: closing.start,
+    });
+    index += 1;
+  }
+
+  return blocks;
+}
+
+function hasGoogleMavenCentralMirrorInRepositoryScope(
+  content: string,
+  scope: { bodyStart: number; bodyEnd: number },
+  allScopes: Array<{ bodyStart: number; bodyEnd: number }>,
+): boolean {
+  // Exclude nested repositories blocks: each repository scope must prove its
+  // own mirror declaration rather than inheriting one from a child scope.
+  const nestedScopes = allScopes
+    .filter((candidate) =>
+      candidate.bodyStart > scope.bodyStart &&
+      candidate.bodyEnd < scope.bodyEnd
+    )
+    .filter((candidate, _index, candidates) =>
+      !candidates.some((other) =>
+        other !== candidate &&
+        other.bodyStart > scope.bodyStart &&
+        other.bodyEnd < candidate.bodyStart &&
+        other.bodyEnd > candidate.bodyEnd
+      )
+    )
+    .sort((left, right) => left.bodyStart - right.bodyStart);
+
+  let cursor = scope.bodyStart;
+  for (const nested of nestedScopes) {
+    if (nested.bodyStart > cursor &&
+        hasGoogleMavenCentralMirror(content.slice(cursor, nested.bodyStart))) {
+      return true;
+    }
+    cursor = Math.max(cursor, nested.bodyEnd);
+  }
+
+  return cursor < scope.bodyEnd &&
+    hasGoogleMavenCentralMirror(content.slice(cursor, scope.bodyEnd));
+}
+
+/**
+ * Insert a trusted Maven Central mirror before existing repositories in the
+ * generated Android Gradle project. Only executable, balanced repository
+ * blocks are edited; comments and strings are ignored by the lexer.
+ */
+export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
+  const files = [
+    path.join(androidProjectPath, 'settings.gradle'),
+    path.join(androidProjectPath, 'settings.gradle.kts'),
+    path.join(androidProjectPath, 'build.gradle'),
+    path.join(androidProjectPath, 'build.gradle.kts'),
+    path.join(androidProjectPath, 'app', 'build.gradle'),
+    path.join(androidProjectPath, 'app', 'build.gradle.kts'),
+  ];
+  let updated = false;
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) continue;
+    const content = fs.readFileSync(filePath, 'utf8');
+    const kotlinDsl = filePath.endsWith('.kts');
+    const repository = kotlinDsl
+      ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+      : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
+
+    const insertions = findGradleRepositoryBlocks(content)
+      .filter((block, _index, allBlocks) =>
+        !hasGoogleMavenCentralMirrorInRepositoryScope(content, block, allBlocks)
+      )
+      .map((block) => block.openingEnd)
+      .sort((left, right) => right - left);
+
+    let next = content;
+    for (const position of insertions) {
+      next = next.slice(0, position) + '\n        ' + repository + next.slice(position);
+    }
+    if (next !== content) {
+      fs.writeFileSync(filePath, next);
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+function getGradleEnvironment(androidProjectPath: string): NodeJS.ProcessEnv {
+  const requiredVersion = detectProjectJavaVersion(androidProjectPath);
+
+  // Use the project's required JDK when it is installed.
+  // If Java 21 is required but unavailable, fall back to Java 17 only so
+  // the actual Gradle/Javac error is preserved instead of failing silently.
+  const selectedHome =
+    findJavaHome(requiredVersion) ??
+    (requiredVersion === 21 ? findJavaHome(17) : undefined);
+
+  if (!selectedHome) return process.env;
+
+  return {
+    ...process.env,
+    JAVA_HOME: selectedHome,
+    PATH: `${path.join(selectedHome, 'bin')}${path.delimiter}${process.env.PATH || ''}`,
+  };
+}
+export function isGradleJavaCompatibilityFailure(error: unknown): boolean {
+  const text = commandErrorText(error);
+  return /Unsupported class file major version|requires Java .* to run|Could not determine java version/i.test(text);
+}
+
+function shellQuote(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+export interface FlutterExecutor {
+  mode: 'native' | 'ubuntu-proot';
+  commandPrefix: string;
+  displayCommand: string;
+  executable: string;
+  prefixArgs: string[];
+}
+
+/**
+ * Resolve a Flutter executable that can actually run in the current Termux
+ * environment. A Flutter checkout can exist on the Termux filesystem while
+ * its bundled Dart ELF cannot execute there. In that case use the working
+ * Ubuntu PRoot Flutter SDK instead of repeatedly invoking the broken host
+ * SDK.
+ */
+async function resolveFlutterExecutor(projectPath: string): Promise<FlutterExecutor> {
+  const prootDistro = process.env.FLUTTER_PROOT_DISTRO || 'ubuntu';
+  const prootFlutter = process.env.FLUTTER_PROOT_PATH || '/opt/flutter/bin/flutter';
+
+  try {
+    await execAsync('command -v flutter', { cwd: projectPath, timeout: 5_000, maxBuffer: 64 * 1024 });
+    const dartPath = path.join(process.env.HOME || '', 'flutter', 'bin', 'cache', 'dart-sdk', 'bin', 'dart');
+
+    // Termux Flutter commonly leaves a script on PATH even when the bundled
+    // Dart ELF is not executable. Prefer the known-good Ubuntu PRoot SDK when
+    // that broken-Dart signature is present.
+    if (dartPath && fs.existsSync(dartPath)) {
+      try {
+        await execAsync('timeout 12s flutter --version', {
+          cwd: projectPath,
+          timeout: 15_000,
+          maxBuffer: 128 * 1024,
+        });
+        return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+      } catch {
+        // Fall through to the Ubuntu PRoot Flutter SDK.
+      }
+    } else {
+      return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+    }
+  } catch {
+    // No native Flutter command; try the configured Ubuntu PRoot SDK.
+  }
+
+  try {
+    await execAsync(
+      'proot-distro login ' + shellQuote(prootDistro) + ' -- ' + shellQuote(prootFlutter) + ' --version',
+      { cwd: projectPath, timeout: 30_000, maxBuffer: 128 * 1024 },
+    );
+  } catch (error) {
+    throw new Error(
+      'No runnable Flutter SDK found. Native Termux Flutter is unavailable/broken and ' +
+      prootDistro + ':' + prootFlutter + ' could not be executed: ' + commandErrorText(error),
+    );
+  }
+
+  const inner = [
+    'export ANDROID_HOME=/opt/android-sdk',
+    'export ANDROID_SDK_ROOT=/opt/android-sdk',
+    'if command -v java >/dev/null 2>&1; then export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"; fi',
+    'cd ' + shellQuote(projectPath),
+    shellQuote(prootFlutter) + ' "$@"',
+  ].join('; ');
+
+  return {
+    mode: 'ubuntu-proot',
+    commandPrefix: 'proot-distro login ' + shellQuote(prootDistro) + ' -- sh -lc ' + shellQuote(inner) + ' --',
+    displayCommand: 'proot-distro login ' + prootDistro + ' -- ' + prootFlutter,
+    executable: 'proot-distro',
+    prefixArgs: ['login', prootDistro, '--', 'sh', '-lc', inner, '--'],
+  };
+}
+
+export function flutterCommand(executor: FlutterExecutor, command: string | string[]): string {
+  if (typeof command === 'string') {
+    // These call sites use fixed, application-authored Flutter subcommands.
+    if (executor.mode === 'native') return executor.commandPrefix + ' ' + command;
+    return executor.commandPrefix + ' ' + command.split(' ').map(shellQuote).join(' ');
+  }
+
+  // Keep each argument distinct and quote it for both native-shell and PRoot
+  // execution. In particular, generated filesystem paths must never be
+  // concatenated into a shell command as raw user-influenced text.
+  return executor.commandPrefix + ' ' + command.map(shellQuote).join(' ');
+}
+
+export async function executeBuildJob(
+  projectPath: string,
+  strategy: BuildStrategy,
+  appName?: string,
+): Promise<BuildJobResult> {
+  const logs: string[] = [];
+  let syncedAndroidProjectPath: string | undefined;
+
+  if (strategy.strategyName === 'unknown') {
+    return {
+      success: false,
+      logs: ['Error: Unknown build strategy.'],
+      error: 'Invalid strategy'
+    };
+  }
+
+  try {
+    if (!fs.existsSync(projectPath)) {
+      fs.mkdirSync(projectPath, { recursive: true });
+    }
+
+    logs.push(`Starting build execution for strategy: ${strategy.strategyName}`);
+
+    // If Web Wrapper strategy, build web app first then inject Android template
+    if (strategy.strategyName === 'web-wrapper') {
+      logs.push('Building web application before Android wrapper...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested web project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      logs.push('Injecting Android WebView Wrapper Template...');
+      injectAndroidWrapper(
+        projectPath,
+        webBuild.outputDir,
+        appName || 'GeneratedApp',
+      );
+      logs.push('Android WebView template successfully generated.');
+    }
+
+    if (strategy.strategyName === 'capacitor') {
+      logs.push('Building Capacitor web assets before Android sync...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested Capacitor project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Capacitor web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      try {
+        const syncResult = await syncCapacitorAndroid(webProjectPath);
+        logs.push(...syncResult.logs);
+        syncedAndroidProjectPath = syncResult.androidProjectPath;
+        logs.push(`Capacitor Android project ready at ${syncedAndroidProjectPath}.`);
+      } catch (syncError: any) {
+        const error = `Capacitor Android sync failed: ${syncError.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const packageJsonPath = path.join(projectPath, 'package.json');
+      let packageJson: Record<string, unknown> = {};
+      try {
+        packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as Record<string, unknown>;
+      } catch (error: any) {
+        const message = `React Native dependency setup failed: ${error.message}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const dependencies = {
+        ...((packageJson.dependencies as Record<string, unknown> | undefined) ?? {}),
+        ...((packageJson.devDependencies as Record<string, unknown> | undefined) ?? {}),
+      };
+      // app.json is also used by plain React Native projects and is not
+      // sufficient evidence that Expo is installed. Only invoke Expo prebuild
+      // when the project explicitly declares the Expo runtime dependency.
+      const usesExpo = typeof dependencies.expo === 'string';
+
+      const installPlan = nodeInstallCommand(projectPath);
+      logs.push(
+        `Installing React Native dependencies from ${installPlan.cwd}: ${installPlan.command}`,
+      );
+      try {
+        const installResult = await execAsync(installPlan.command, {
+          cwd: installPlan.cwd,
+          timeout: BUILD_TIMEOUT_MS,
+          env: process.env,
+        });
+        if (installResult.stdout) logs.push(`[Dependency stdout]: ${installResult.stdout.slice(-4000)}`);
+        if (installResult.stderr) logs.push(`[Dependency stderr]: ${installResult.stderr.slice(-2000)}`);
+      } catch (installError: any) {
+        const message = `React Native dependency installation failed: ${commandErrorText(installError)}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && usesExpo) {
+        logs.push('Expo Android project missing; running local Expo prebuild.');
+        try {
+          const prebuild = await execAsync('npx expo prebuild --platform android --no-install --non-interactive', {
+            cwd: projectPath,
+            timeout: BUILD_TIMEOUT_MS,
+            env: process.env,
+          });
+          if (prebuild.stdout) logs.push(`[Expo prebuild stdout]: ${prebuild.stdout.slice(-4000)}`);
+          if (prebuild.stderr) logs.push(`[Expo prebuild stderr]: ${prebuild.stderr.slice(-2000)}`);
+        } catch (prebuildError: any) {
+          const message = `Expo Android prebuild failed: ${commandErrorText(prebuildError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && !usesExpo) {
+        logs.push('Bare React Native Android platform missing; generating it with the version-pinned React Native Community CLI.');
+        try {
+          const generated = await generateReactNativeAndroidScaffold(
+            projectPath,
+            dependencies['react-native'],
+          );
+          logs.push(`Generated Android platform with React Native ${generated.reactNativeVersion} / Community CLI ${generated.cliVersion} at ${generated.androidPath}.`);
+        } catch (scaffoldError: any) {
+          const message = `Bare React Native Android scaffold generation failed: ${commandErrorText(scaffoldError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath)) {
+        const message = usesExpo
+          ? 'Expo prebuild completed without producing an Android Gradle project.'
+          : 'Bare React Native scaffold generation completed without producing a usable Android Gradle project.';
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const reactNativeAndroidProject = findAndroidProjectRoot(projectPath);
+      if (reactNativeAndroidProject) {
+        ensureReactNativeHermesCommand(projectPath, reactNativeAndroidProject, logs);
+        ensureReactNativeTermuxCmakeTooling(projectPath, reactNativeAndroidProject, logs);
+        const reactNativeMirrorUpdated = ensureMavenCentralMirror(reactNativeAndroidProject);
+        logs.push(`React Native Gradle mirror setup: ${reactNativeMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      }
+      if (reactNativeAndroidProject && !fs.existsSync(path.join(reactNativeAndroidProject, 'gradlew'))) {
+        const reactNativePluginRoot = path.join(projectPath, 'node_modules', '@react-native', 'gradle-plugin');
+        const pluginWrapper = path.join(reactNativePluginRoot, 'gradlew');
+        const pluginWrapperDir = path.join(reactNativePluginRoot, 'gradle');
+        if (fs.existsSync(pluginWrapper) && fs.existsSync(pluginWrapperDir)) {
+          fs.copyFileSync(pluginWrapper, path.join(reactNativeAndroidProject, 'gradlew'));
+          fs.cpSync(pluginWrapperDir, path.join(reactNativeAndroidProject, 'gradle'), { recursive: true, force: true });
+          fs.chmodSync(path.join(reactNativeAndroidProject, 'gradlew'), 0o755);
+          logs.push('Using the React Native Gradle plugin wrapper for a compatible Gradle toolchain.');
+        }
+      }
+      logs.push('React Native project dependencies are ready for the Android Gradle build.');
+    }
+
+    // Flutter projects must be built through the Flutter CLI so Flutter owns
+    // Android project configuration, plugin resolution, and the Gradle invocation.
+    // Do not route Flutter through the generic Gradle strategy.
+    if (strategy.strategyName === 'flutter') {
+      const flutterAndroidPath = path.join(projectPath, 'android');
+
+      let flutterExecutor: FlutterExecutor;
+      try {
+        flutterExecutor = await resolveFlutterExecutor(projectPath);
+      } catch (resolveErr: any) {
+        const error = resolveErr.message || 'Flutter SDK could not be resolved.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      if (flutterExecutor.mode === 'ubuntu-proot') {
+        logs.push('Native Termux Flutter is not runnable; using Ubuntu PRoot Flutter SDK.');
+        logs.push('Flutter PRoot SDK: /opt/flutter/bin/flutter');
+        logs.push('Flutter Android SDK: /opt/android-sdk');
+      } else {
+        logs.push('Using the native Flutter SDK.');
+      }
+
+      try {
+        if (!fs.existsSync(flutterAndroidPath)) {
+          logs.push(
+            'Flutter Android platform missing; generating it with flutter create --platforms=android.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else if (!isFlutterAndroidProjectCompatible(flutterAndroidPath)) {
+          logs.push(
+            'Existing Flutter Android platform is unsupported by the installed Flutter SDK.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else {
+          logs.push('Existing Flutter Android platform is Flutter-compatible.');
+        }
+      } catch (flutterCreateErr: any) {
+        const error = 'Flutter Android platform generation/recovery failed: ' + flutterCreateErr.message;
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+
+      if (!fs.existsSync(path.join(projectPath, 'android', 'app'))) {
+        const error = 'Flutter Android platform is not available after compatibility recovery: android/app is missing.';
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+      const flutterAndroidProjectPath = path.join(projectPath, 'android');
+      const flutterMirrorUpdated = ensureMavenCentralMirror(flutterAndroidProjectPath);
+      logs.push(`Flutter Gradle mirror setup: ${flutterMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+      const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
+
+      if (sdkPath) {
+        fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+        logs.push('Generated local.properties from ANDROID_HOME.');
+      }
+
+      if (ensureAapt2Override(flutterAndroidProjectPath)) {
+        logs.push(
+          `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+        );
+      }
+
+      const flutterEnvironment = getGradleEnvironment(flutterAndroidProjectPath);
+      logs.push(`Flutter Android build environment: JAVA_HOME=${flutterEnvironment.JAVA_HOME || 'default'}`);
+
+      const flutterPubGetCommand = flutterCommand(flutterExecutor, 'pub get');
+      const flutterBuildCommand = flutterCommand(flutterExecutor, 'build apk --debug');
+      logs.push(`Executing Flutter command: ${flutterExecutor.displayCommand} pub get && ${flutterExecutor.displayCommand} build apk --debug`);
+
+      try {
+        const { stdout, stderr } = await execAsync(flutterPubGetCommand + ' && ' + flutterBuildCommand, {
+          cwd: projectPath,
+          timeout: BUILD_TIMEOUT_MS,
+          env: flutterEnvironment,
+        });
+        if (stdout) logs.push(`[Flutter Output]: ${stdout.slice(-4000)}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr.slice(-2000)}`);
+      } catch (flutterErr: any) {
+        const stdout = flutterErr.stdout ? String(flutterErr.stdout).slice(-4000) : '';
+        const stderr = flutterErr.stderr ? String(flutterErr.stderr).slice(-4000) : '';
+        logs.push(`[Flutter Failure]: ${flutterErr.message}`);
+        if (stdout) logs.push(`[Flutter Output]: ${stdout}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Flutter APK build failed: ${flutterErr.message}`,
+        };
+      }
+
+      const flutterApks = findApks(path.join(projectPath, 'build', 'app', 'outputs', 'flutter-apk'));
+      if (!flutterApks.length) {
+        const error = 'Flutter completed without errors but no APK was found in build/app/outputs/flutter-apk/.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      const apkPath = flutterApks.find(p => p.endsWith('app-debug.apk')) ?? flutterApks.find(p => p.includes('debug')) ?? flutterApks[0];
+
+      let validated: { size: number; sha256: string };
+      try {
+        validated = await assertRealApk(apkPath);
+      } catch (validationErr: any) {
+        logs.push(`Error: ${validationErr.message}`);
+        return { success: false, logs, error: validationErr.message };
+      }
+
+      logs.push(
+        `Build finished. Verified real Flutter APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`,
+      );
+
+      return {
+        success: true,
+        logs,
+        outputPath: apkPath,
+      };
+    }
+    const androidProjectPath =
+      syncedAndroidProjectPath && fs.existsSync(path.join(syncedAndroidProjectPath, 'app'))
+        ? syncedAndroidProjectPath
+        : findAndroidProjectRoot(projectPath);
+    if (!androidProjectPath) {
+      const error =
+        'No Android Gradle project with an app/ module was found.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // A real native Android build requires an app/ module to exist.
+    // If it doesn't, there is nothing to build — fail honestly instead
+    // of pretending a build happened.
+    const appDir = path.join(androidProjectPath, 'app');
+    if (!fs.existsSync(appDir)) {
+      const error = 'No Android app module (app/) found — cannot run a Gradle build.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    const androidMirrorUpdated = ensureMavenCentralMirror(androidProjectPath);
+    logs.push(`Android Gradle mirror setup: ${androidMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+
+    const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+    const localPropertiesPath = path.join(
+      androidProjectPath,
+      'local.properties',
+    );
+    if (sdkPath && !fs.existsSync(localPropertiesPath)) {
+      fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+      logs.push('Generated local.properties from ANDROID_HOME.');
+    }
+
+    if (ensureAapt2Override(androidProjectPath)) {
+      logs.push(
+        `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+      );
+    } else {
+      logs.push(
+        'AAPT2 override not applied because the configured AAPT2 binary was not found.',
+      );
+    }
+
+    if (ensureReferencedDebugKeystore(androidProjectPath)) {
+      logs.push(
+        'Referenced debug.keystore was made available at the Gradle project root.',
+      );
+    }
+
+    const gradlewPath = path.join(androidProjectPath, 'gradlew');
+    let gradleCommand = 'gradle';
+
+    if (fs.existsSync(gradlewPath)) {
+      try {
+        fs.chmodSync(gradlewPath, 0o755);
+      } catch {
+        // Non-fatal: chmod can fail on some filesystems; bash below can still
+        // execute a readable wrapper script.
+      }
+      gradleCommand = 'bash ./gradlew';
+      logs.push('Using the project Gradle Wrapper.');
+    } else {
+      // Do not generate a wrapper with a hard-coded version. Android projects
+      // may require a newer Gradle than the builder template, especially when
+      // they use a newer Android Gradle Plugin. The installed Gradle version
+      // is the user's explicit build environment and is used as-is.
+      logs.push(
+        'gradlew not found — using the installed Gradle version without generating a wrapper.',
+      );
+      try {
+        const { stdout } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = stdout
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(`Installed Gradle detected: ${versionLine?.trim() || 'unknown version'}`);
+      } catch (gradleErr: any) {
+        const error = `No project Gradle Wrapper and installed Gradle is unavailable: ${gradleErr.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    const command = `${gradleCommand} assembleDebug --no-daemon --stacktrace`;
+    logs.push(`Executing Gradle command: ${command}`);
+    const gradleEnvironment =
+      strategy.strategyName === 'react-native' || gradleCommand === 'bash ./gradlew'
+        ? getGradleEnvironment(androidProjectPath)
+        : process.env;
+    if (gradleEnvironment.JAVA_HOME !== process.env.JAVA_HOME) {
+      logs.push(`Using Gradle Java runtime: ${gradleEnvironment.JAVA_HOME}`);
+    }
+    try {
+      const { stdout, stderr } = await execAsync(command, {
+        cwd: androidProjectPath,
+        timeout: BUILD_TIMEOUT_MS,
+        env: gradleEnvironment,
+      });
+      if (stdout) logs.push(`[Gradle Output]: ${stdout.slice(-2000)}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr.slice(-1000)}`);
+    } catch (cmdErr: any) {
+      const stdout = cmdErr.stdout ? String(cmdErr.stdout).slice(-2000) : '';
+      const stderr = cmdErr.stderr ? String(cmdErr.stderr).slice(-2000) : '';
+      logs.push(`[Gradle Failure]: ${cmdErr.message}`);
+      if (stdout) logs.push(`[Gradle Output]: ${stdout}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr}`);
+
+      // A project Gradle wrapper may be present but unusable because its
+      // distribution is not cached or cannot be downloaded on Termux.
+      // Preserve wrapper-first behavior, but recover with the installed
+      // Gradle only for an identifiable wrapper bootstrap/network failure.
+      if (
+        !isGradleWrapperBootstrapFailure(cmdErr) &&
+        !isGradleJavaCompatibilityFailure(cmdErr)
+      ) {
+        return {
+          success: false,
+          logs,
+          error: `Gradle build failed: ${cmdErr.message}`,
+        };
+      }
+
+      logs.push(
+        'Gradle Wrapper bootstrap failed; checking the installed Gradle fallback.',
+      );
+
+      try {
+        const { stdout: versionOutput } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = versionOutput
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(
+          `Installed Gradle fallback available: ${versionLine?.trim() || 'unknown version'}`,
+        );
+
+        const fallbackCommand = 'gradle assembleDebug --no-daemon --stacktrace';
+        logs.push(`Executing fallback Gradle command: ${fallbackCommand}`);
+        const fallbackResult = await execAsync(fallbackCommand, {
+          cwd: androidProjectPath,
+          timeout: BUILD_TIMEOUT_MS,
+        });
+        if (fallbackResult.stdout) {
+          logs.push(`[Fallback Gradle Output]: ${String(fallbackResult.stdout).slice(-2000)}`);
+        }
+        if (fallbackResult.stderr) {
+          logs.push(`[Fallback Gradle Stderr]: ${String(fallbackResult.stderr).slice(-1000)}`);
+        }
+        logs.push('Installed Gradle fallback completed successfully.');
+      } catch (fallbackErr: any) {
+        const fallbackStdout = fallbackErr.stdout
+          ? String(fallbackErr.stdout).slice(-2000)
+          : '';
+        const fallbackStderr = fallbackErr.stderr
+          ? String(fallbackErr.stderr).slice(-2000)
+          : '';
+        logs.push(`[Fallback Gradle Failure]: ${fallbackErr.message}`);
+        if (fallbackStdout) logs.push(`[Fallback Gradle Output]: ${fallbackStdout}`);
+        if (fallbackStderr) logs.push(`[Fallback Gradle Stderr]: ${fallbackStderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Gradle wrapper and installed Gradle fallback failed: ${fallbackErr.message}`,
+        };
+      }
+    }
+
+    // Locate the actual APK produced by Gradle. Do not assume a filename —
+    // search the real output tree.
+    const apks = findApks(path.join(androidProjectPath, 'app/build/outputs/apk'));
+    if (!apks.length) {
+      const error = 'Gradle finished without errors but no APK was found in app/build/outputs/apk/. The build did not actually produce an artifact.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // Prefer a debug APK if multiple were produced (e.g. flavors).
+    const apkPath = apks.find(p => p.includes('debug')) ?? apks[0];
+
+    let validated: { size: number; sha256: string };
+    try {
+      validated = await assertRealApk(apkPath);
+    } catch (validationErr: any) {
+      logs.push(`Error: ${validationErr.message}`);
+      return { success: false, logs, error: validationErr.message };
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const propertiesPath = path.join(androidProjectPath, 'gradle.properties');
+      const properties = fs.existsSync(propertiesPath)
+        ? fs.readFileSync(propertiesPath, 'utf8')
+        : '';
+      const hermesEnabled = /^hermesEnabled\s*=\s*true\s*$/im.test(properties);
+
+      try {
+        const nativeLibraries = await validateReactNativeApkNativeRuntime(
+          apkPath,
+          hermesEnabled,
+        );
+        logs.push(
+          `React Native native runtime artifact check passed: ${nativeLibraries.join(', ')} (arm64-v8a).`,
+        );
+      } catch (runtimeArtifactError: any) {
+        const error = runtimeArtifactError.message || String(runtimeArtifactError);
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    logs.push(
+      `Build finished. Verified real APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`
+    );
+
+    return {
+      success: true,
+      logs,
+      outputPath: apkPath
+    };
+  } catch (err: any) {
+    logs.push(`Fatal build failure: ${err.message}`);
+    return {
+      success: false,
+      logs,
+      error: err.message
+    };
+  }
+}
+) {
+          index += 2;
+          break;
+        }
+        if (content[index] === '
+      const tokenStart = index;
+      const quote = current;
+      const triple = content.slice(index, index + 3) === quote.repeat(3);
+      index += triple ? 3 : 1;
+      let value = '';
+      while (index < content.length) {
+        if (triple && content.slice(index, index + 3) === quote.repeat(3)) {
+          index += 3;
+          break;
+        }
+        if (!triple && content[index] === quote) {
+          index += 1;
+          break;
+        }
+        if (content[index] === '\\' && index + 1 < content.length) {
+          value += content[index + 1];
+          index += 2;
+        } else {
+          value += content[index];
+          index += 1;
+        }
+      }
+      tokens.push({ kind: 'string', value, start: tokenStart, end: index });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(current)) {
+      const tokenStart = index;
+      index += 1;
+      while (index < content.length && /[A-Za-z0-9_$]/.test(content[index])) index += 1;
+      tokens.push({ kind: 'identifier', value: content.slice(tokenStart, index), start: tokenStart, end: index });
+      continue;
+    }
+
+    tokens.push({ kind: 'punctuation', value: current, start: index, end: index + 1 });
+    index += 1;
+  }
+
+  return tokens;
+}
+
+function isTrustedGoogleMavenUrl(candidate: string): boolean {
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
+      parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A mirror counts only when its URL is a literal value assigned to url
+ * inside an executable Maven declaration. Comments, unrelated strings,
+ * mavenCentral(), and attacker-controlled hosts do not qualify.
+ */
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const tokens = tokenizeGradle(content);
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    if (tokens[index].kind !== 'identifier' || tokens[index].value !== 'maven') continue;
+    if (tokens[index + 1].value !== '{') continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const block = tokens.slice(index + 2, end - 1);
+    for (let cursor = 0; cursor < block.length; cursor += 1) {
+      if (block[cursor].kind !== 'identifier' || block[cursor].value !== 'url') continue;
+      if (cursor > 0 && block[cursor - 1].value === '.') continue;
+
+      let valueIndex = cursor + 1;
+      if (block[valueIndex]?.value === '=') valueIndex += 1;
+      if (block[valueIndex]?.kind === 'identifier' && block[valueIndex].value === 'uri') {
+        if (block[valueIndex + 1]?.value !== '(') continue;
+        valueIndex += 2;
+      }
+
+      const value = block[valueIndex];
+      if (value?.kind === 'string' && isTrustedGoogleMavenUrl(value.value)) return true;
+    }
+
+    index = end - 1;
+  }
+
+  return false;
+}
+
+/**
+ * Find executable repositories { ... } blocks. Token positions come from the
+ * comment/string-aware lexer, so commented examples and string contents are
+ * never considered insertion targets. Nested project scopes are all retained.
+ */
+function findGradleRepositoryBlocks(content: string): Array<{
+  openingEnd: number;
+  bodyStart: number;
+  bodyEnd: number;
+}> {
+  const tokens = tokenizeGradle(content);
+  const blocks: Array<{ openingEnd: number; bodyStart: number; bodyEnd: number }> = [];
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    const name = tokens[index];
+    const opening = tokens[index + 1];
+    if (
+      name.kind !== 'identifier' ||
+      name.value !== 'repositories' ||
+      opening.value !== '{'
+    ) continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const closing = tokens[end - 1];
+    blocks.push({
+      openingEnd: opening.end,
+      bodyStart: opening.end,
+      bodyEnd: closing.start,
+    });
+    index += 1;
+  }
+
+  return blocks;
+}
+
+function hasGoogleMavenCentralMirrorInRepositoryScope(
+  content: string,
+  scope: { bodyStart: number; bodyEnd: number },
+  allScopes: Array<{ bodyStart: number; bodyEnd: number }>,
+): boolean {
+  // Exclude nested repositories blocks: each repository scope must prove its
+  // own mirror declaration rather than inheriting one from a child scope.
+  const nestedScopes = allScopes
+    .filter((candidate) =>
+      candidate.bodyStart > scope.bodyStart &&
+      candidate.bodyEnd < scope.bodyEnd
+    )
+    .filter((candidate, _index, candidates) =>
+      !candidates.some((other) =>
+        other !== candidate &&
+        other.bodyStart > scope.bodyStart &&
+        other.bodyEnd < candidate.bodyStart &&
+        other.bodyEnd > candidate.bodyEnd
+      )
+    )
+    .sort((left, right) => left.bodyStart - right.bodyStart);
+
+  let cursor = scope.bodyStart;
+  for (const nested of nestedScopes) {
+    if (nested.bodyStart > cursor &&
+        hasGoogleMavenCentralMirror(content.slice(cursor, nested.bodyStart))) {
+      return true;
+    }
+    cursor = Math.max(cursor, nested.bodyEnd);
+  }
+
+  return cursor < scope.bodyEnd &&
+    hasGoogleMavenCentralMirror(content.slice(cursor, scope.bodyEnd));
+}
+
+/**
+ * Insert a trusted Maven Central mirror before existing repositories in the
+ * generated Android Gradle project. Only executable, balanced repository
+ * blocks are edited; comments and strings are ignored by the lexer.
+ */
+export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
+  const files = [
+    path.join(androidProjectPath, 'settings.gradle'),
+    path.join(androidProjectPath, 'settings.gradle.kts'),
+    path.join(androidProjectPath, 'build.gradle'),
+    path.join(androidProjectPath, 'build.gradle.kts'),
+    path.join(androidProjectPath, 'app', 'build.gradle'),
+    path.join(androidProjectPath, 'app', 'build.gradle.kts'),
+  ];
+  let updated = false;
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) continue;
+    const content = fs.readFileSync(filePath, 'utf8');
+    const kotlinDsl = filePath.endsWith('.kts');
+    const repository = kotlinDsl
+      ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+      : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
+
+    const insertions = findGradleRepositoryBlocks(content)
+      .filter((block, _index, allBlocks) =>
+        !hasGoogleMavenCentralMirrorInRepositoryScope(content, block, allBlocks)
+      )
+      .map((block) => block.openingEnd)
+      .sort((left, right) => right - left);
+
+    let next = content;
+    for (const position of insertions) {
+      next = next.slice(0, position) + '\n        ' + repository + next.slice(position);
+    }
+    if (next !== content) {
+      fs.writeFileSync(filePath, next);
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+function getGradleEnvironment(androidProjectPath: string): NodeJS.ProcessEnv {
+  const requiredVersion = detectProjectJavaVersion(androidProjectPath);
+
+  // Use the project's required JDK when it is installed.
+  // If Java 21 is required but unavailable, fall back to Java 17 only so
+  // the actual Gradle/Javac error is preserved instead of failing silently.
+  const selectedHome =
+    findJavaHome(requiredVersion) ??
+    (requiredVersion === 21 ? findJavaHome(17) : undefined);
+
+  if (!selectedHome) return process.env;
+
+  return {
+    ...process.env,
+    JAVA_HOME: selectedHome,
+    PATH: `${path.join(selectedHome, 'bin')}${path.delimiter}${process.env.PATH || ''}`,
+  };
+}
+export function isGradleJavaCompatibilityFailure(error: unknown): boolean {
+  const text = commandErrorText(error);
+  return /Unsupported class file major version|requires Java .* to run|Could not determine java version/i.test(text);
+}
+
+function shellQuote(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+export interface FlutterExecutor {
+  mode: 'native' | 'ubuntu-proot';
+  commandPrefix: string;
+  displayCommand: string;
+  executable: string;
+  prefixArgs: string[];
+}
+
+/**
+ * Resolve a Flutter executable that can actually run in the current Termux
+ * environment. A Flutter checkout can exist on the Termux filesystem while
+ * its bundled Dart ELF cannot execute there. In that case use the working
+ * Ubuntu PRoot Flutter SDK instead of repeatedly invoking the broken host
+ * SDK.
+ */
+async function resolveFlutterExecutor(projectPath: string): Promise<FlutterExecutor> {
+  const prootDistro = process.env.FLUTTER_PROOT_DISTRO || 'ubuntu';
+  const prootFlutter = process.env.FLUTTER_PROOT_PATH || '/opt/flutter/bin/flutter';
+
+  try {
+    await execAsync('command -v flutter', { cwd: projectPath, timeout: 5_000, maxBuffer: 64 * 1024 });
+    const dartPath = path.join(process.env.HOME || '', 'flutter', 'bin', 'cache', 'dart-sdk', 'bin', 'dart');
+
+    // Termux Flutter commonly leaves a script on PATH even when the bundled
+    // Dart ELF is not executable. Prefer the known-good Ubuntu PRoot SDK when
+    // that broken-Dart signature is present.
+    if (dartPath && fs.existsSync(dartPath)) {
+      try {
+        await execAsync('timeout 12s flutter --version', {
+          cwd: projectPath,
+          timeout: 15_000,
+          maxBuffer: 128 * 1024,
+        });
+        return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+      } catch {
+        // Fall through to the Ubuntu PRoot Flutter SDK.
+      }
+    } else {
+      return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+    }
+  } catch {
+    // No native Flutter command; try the configured Ubuntu PRoot SDK.
+  }
+
+  try {
+    await execAsync(
+      'proot-distro login ' + shellQuote(prootDistro) + ' -- ' + shellQuote(prootFlutter) + ' --version',
+      { cwd: projectPath, timeout: 30_000, maxBuffer: 128 * 1024 },
+    );
+  } catch (error) {
+    throw new Error(
+      'No runnable Flutter SDK found. Native Termux Flutter is unavailable/broken and ' +
+      prootDistro + ':' + prootFlutter + ' could not be executed: ' + commandErrorText(error),
+    );
+  }
+
+  const inner = [
+    'export ANDROID_HOME=/opt/android-sdk',
+    'export ANDROID_SDK_ROOT=/opt/android-sdk',
+    'if command -v java >/dev/null 2>&1; then export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"; fi',
+    'cd ' + shellQuote(projectPath),
+    shellQuote(prootFlutter) + ' "$@"',
+  ].join('; ');
+
+  return {
+    mode: 'ubuntu-proot',
+    commandPrefix: 'proot-distro login ' + shellQuote(prootDistro) + ' -- sh -lc ' + shellQuote(inner) + ' --',
+    displayCommand: 'proot-distro login ' + prootDistro + ' -- ' + prootFlutter,
+    executable: 'proot-distro',
+    prefixArgs: ['login', prootDistro, '--', 'sh', '-lc', inner, '--'],
+  };
+}
+
+export function flutterCommand(executor: FlutterExecutor, command: string | string[]): string {
+  if (typeof command === 'string') {
+    // These call sites use fixed, application-authored Flutter subcommands.
+    if (executor.mode === 'native') return executor.commandPrefix + ' ' + command;
+    return executor.commandPrefix + ' ' + command.split(' ').map(shellQuote).join(' ');
+  }
+
+  // Keep each argument distinct and quote it for both native-shell and PRoot
+  // execution. In particular, generated filesystem paths must never be
+  // concatenated into a shell command as raw user-influenced text.
+  return executor.commandPrefix + ' ' + command.map(shellQuote).join(' ');
+}
+
+export async function executeBuildJob(
+  projectPath: string,
+  strategy: BuildStrategy,
+  appName?: string,
+): Promise<BuildJobResult> {
+  const logs: string[] = [];
+  let syncedAndroidProjectPath: string | undefined;
+
+  if (strategy.strategyName === 'unknown') {
+    return {
+      success: false,
+      logs: ['Error: Unknown build strategy.'],
+      error: 'Invalid strategy'
+    };
+  }
+
+  try {
+    if (!fs.existsSync(projectPath)) {
+      fs.mkdirSync(projectPath, { recursive: true });
+    }
+
+    logs.push(`Starting build execution for strategy: ${strategy.strategyName}`);
+
+    // If Web Wrapper strategy, build web app first then inject Android template
+    if (strategy.strategyName === 'web-wrapper') {
+      logs.push('Building web application before Android wrapper...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested web project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      logs.push('Injecting Android WebView Wrapper Template...');
+      injectAndroidWrapper(
+        projectPath,
+        webBuild.outputDir,
+        appName || 'GeneratedApp',
+      );
+      logs.push('Android WebView template successfully generated.');
+    }
+
+    if (strategy.strategyName === 'capacitor') {
+      logs.push('Building Capacitor web assets before Android sync...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested Capacitor project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Capacitor web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      try {
+        const syncResult = await syncCapacitorAndroid(webProjectPath);
+        logs.push(...syncResult.logs);
+        syncedAndroidProjectPath = syncResult.androidProjectPath;
+        logs.push(`Capacitor Android project ready at ${syncedAndroidProjectPath}.`);
+      } catch (syncError: any) {
+        const error = `Capacitor Android sync failed: ${syncError.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const packageJsonPath = path.join(projectPath, 'package.json');
+      let packageJson: Record<string, unknown> = {};
+      try {
+        packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as Record<string, unknown>;
+      } catch (error: any) {
+        const message = `React Native dependency setup failed: ${error.message}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const dependencies = {
+        ...((packageJson.dependencies as Record<string, unknown> | undefined) ?? {}),
+        ...((packageJson.devDependencies as Record<string, unknown> | undefined) ?? {}),
+      };
+      // app.json is also used by plain React Native projects and is not
+      // sufficient evidence that Expo is installed. Only invoke Expo prebuild
+      // when the project explicitly declares the Expo runtime dependency.
+      const usesExpo = typeof dependencies.expo === 'string';
+
+      const installPlan = nodeInstallCommand(projectPath);
+      logs.push(
+        `Installing React Native dependencies from ${installPlan.cwd}: ${installPlan.command}`,
+      );
+      try {
+        const installResult = await execAsync(installPlan.command, {
+          cwd: installPlan.cwd,
+          timeout: BUILD_TIMEOUT_MS,
+          env: process.env,
+        });
+        if (installResult.stdout) logs.push(`[Dependency stdout]: ${installResult.stdout.slice(-4000)}`);
+        if (installResult.stderr) logs.push(`[Dependency stderr]: ${installResult.stderr.slice(-2000)}`);
+      } catch (installError: any) {
+        const message = `React Native dependency installation failed: ${commandErrorText(installError)}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && usesExpo) {
+        logs.push('Expo Android project missing; running local Expo prebuild.');
+        try {
+          const prebuild = await execAsync('npx expo prebuild --platform android --no-install --non-interactive', {
+            cwd: projectPath,
+            timeout: BUILD_TIMEOUT_MS,
+            env: process.env,
+          });
+          if (prebuild.stdout) logs.push(`[Expo prebuild stdout]: ${prebuild.stdout.slice(-4000)}`);
+          if (prebuild.stderr) logs.push(`[Expo prebuild stderr]: ${prebuild.stderr.slice(-2000)}`);
+        } catch (prebuildError: any) {
+          const message = `Expo Android prebuild failed: ${commandErrorText(prebuildError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && !usesExpo) {
+        logs.push('Bare React Native Android platform missing; generating it with the version-pinned React Native Community CLI.');
+        try {
+          const generated = await generateReactNativeAndroidScaffold(
+            projectPath,
+            dependencies['react-native'],
+          );
+          logs.push(`Generated Android platform with React Native ${generated.reactNativeVersion} / Community CLI ${generated.cliVersion} at ${generated.androidPath}.`);
+        } catch (scaffoldError: any) {
+          const message = `Bare React Native Android scaffold generation failed: ${commandErrorText(scaffoldError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath)) {
+        const message = usesExpo
+          ? 'Expo prebuild completed without producing an Android Gradle project.'
+          : 'Bare React Native scaffold generation completed without producing a usable Android Gradle project.';
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const reactNativeAndroidProject = findAndroidProjectRoot(projectPath);
+      if (reactNativeAndroidProject) {
+        ensureReactNativeHermesCommand(projectPath, reactNativeAndroidProject, logs);
+        ensureReactNativeTermuxCmakeTooling(projectPath, reactNativeAndroidProject, logs);
+        const reactNativeMirrorUpdated = ensureMavenCentralMirror(reactNativeAndroidProject);
+        logs.push(`React Native Gradle mirror setup: ${reactNativeMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      }
+      if (reactNativeAndroidProject && !fs.existsSync(path.join(reactNativeAndroidProject, 'gradlew'))) {
+        const reactNativePluginRoot = path.join(projectPath, 'node_modules', '@react-native', 'gradle-plugin');
+        const pluginWrapper = path.join(reactNativePluginRoot, 'gradlew');
+        const pluginWrapperDir = path.join(reactNativePluginRoot, 'gradle');
+        if (fs.existsSync(pluginWrapper) && fs.existsSync(pluginWrapperDir)) {
+          fs.copyFileSync(pluginWrapper, path.join(reactNativeAndroidProject, 'gradlew'));
+          fs.cpSync(pluginWrapperDir, path.join(reactNativeAndroidProject, 'gradle'), { recursive: true, force: true });
+          fs.chmodSync(path.join(reactNativeAndroidProject, 'gradlew'), 0o755);
+          logs.push('Using the React Native Gradle plugin wrapper for a compatible Gradle toolchain.');
+        }
+      }
+      logs.push('React Native project dependencies are ready for the Android Gradle build.');
+    }
+
+    // Flutter projects must be built through the Flutter CLI so Flutter owns
+    // Android project configuration, plugin resolution, and the Gradle invocation.
+    // Do not route Flutter through the generic Gradle strategy.
+    if (strategy.strategyName === 'flutter') {
+      const flutterAndroidPath = path.join(projectPath, 'android');
+
+      let flutterExecutor: FlutterExecutor;
+      try {
+        flutterExecutor = await resolveFlutterExecutor(projectPath);
+      } catch (resolveErr: any) {
+        const error = resolveErr.message || 'Flutter SDK could not be resolved.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      if (flutterExecutor.mode === 'ubuntu-proot') {
+        logs.push('Native Termux Flutter is not runnable; using Ubuntu PRoot Flutter SDK.');
+        logs.push('Flutter PRoot SDK: /opt/flutter/bin/flutter');
+        logs.push('Flutter Android SDK: /opt/android-sdk');
+      } else {
+        logs.push('Using the native Flutter SDK.');
+      }
+
+      try {
+        if (!fs.existsSync(flutterAndroidPath)) {
+          logs.push(
+            'Flutter Android platform missing; generating it with flutter create --platforms=android.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else if (!isFlutterAndroidProjectCompatible(flutterAndroidPath)) {
+          logs.push(
+            'Existing Flutter Android platform is unsupported by the installed Flutter SDK.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else {
+          logs.push('Existing Flutter Android platform is Flutter-compatible.');
+        }
+      } catch (flutterCreateErr: any) {
+        const error = 'Flutter Android platform generation/recovery failed: ' + flutterCreateErr.message;
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+
+      if (!fs.existsSync(path.join(projectPath, 'android', 'app'))) {
+        const error = 'Flutter Android platform is not available after compatibility recovery: android/app is missing.';
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+      const flutterAndroidProjectPath = path.join(projectPath, 'android');
+      const flutterMirrorUpdated = ensureMavenCentralMirror(flutterAndroidProjectPath);
+      logs.push(`Flutter Gradle mirror setup: ${flutterMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+      const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
+
+      if (sdkPath) {
+        fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+        logs.push('Generated local.properties from ANDROID_HOME.');
+      }
+
+      if (ensureAapt2Override(flutterAndroidProjectPath)) {
+        logs.push(
+          `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+        );
+      }
+
+      const flutterEnvironment = getGradleEnvironment(flutterAndroidProjectPath);
+      logs.push(`Flutter Android build environment: JAVA_HOME=${flutterEnvironment.JAVA_HOME || 'default'}`);
+
+      const flutterPubGetCommand = flutterCommand(flutterExecutor, 'pub get');
+      const flutterBuildCommand = flutterCommand(flutterExecutor, 'build apk --debug');
+      logs.push(`Executing Flutter command: ${flutterExecutor.displayCommand} pub get && ${flutterExecutor.displayCommand} build apk --debug`);
+
+      try {
+        const { stdout, stderr } = await execAsync(flutterPubGetCommand + ' && ' + flutterBuildCommand, {
+          cwd: projectPath,
+          timeout: BUILD_TIMEOUT_MS,
+          env: flutterEnvironment,
+        });
+        if (stdout) logs.push(`[Flutter Output]: ${stdout.slice(-4000)}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr.slice(-2000)}`);
+      } catch (flutterErr: any) {
+        const stdout = flutterErr.stdout ? String(flutterErr.stdout).slice(-4000) : '';
+        const stderr = flutterErr.stderr ? String(flutterErr.stderr).slice(-4000) : '';
+        logs.push(`[Flutter Failure]: ${flutterErr.message}`);
+        if (stdout) logs.push(`[Flutter Output]: ${stdout}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Flutter APK build failed: ${flutterErr.message}`,
+        };
+      }
+
+      const flutterApks = findApks(path.join(projectPath, 'build', 'app', 'outputs', 'flutter-apk'));
+      if (!flutterApks.length) {
+        const error = 'Flutter completed without errors but no APK was found in build/app/outputs/flutter-apk/.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      const apkPath = flutterApks.find(p => p.endsWith('app-debug.apk')) ?? flutterApks.find(p => p.includes('debug')) ?? flutterApks[0];
+
+      let validated: { size: number; sha256: string };
+      try {
+        validated = await assertRealApk(apkPath);
+      } catch (validationErr: any) {
+        logs.push(`Error: ${validationErr.message}`);
+        return { success: false, logs, error: validationErr.message };
+      }
+
+      logs.push(
+        `Build finished. Verified real Flutter APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`,
+      );
+
+      return {
+        success: true,
+        logs,
+        outputPath: apkPath,
+      };
+    }
+    const androidProjectPath =
+      syncedAndroidProjectPath && fs.existsSync(path.join(syncedAndroidProjectPath, 'app'))
+        ? syncedAndroidProjectPath
+        : findAndroidProjectRoot(projectPath);
+    if (!androidProjectPath) {
+      const error =
+        'No Android Gradle project with an app/ module was found.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // A real native Android build requires an app/ module to exist.
+    // If it doesn't, there is nothing to build — fail honestly instead
+    // of pretending a build happened.
+    const appDir = path.join(androidProjectPath, 'app');
+    if (!fs.existsSync(appDir)) {
+      const error = 'No Android app module (app/) found — cannot run a Gradle build.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    const androidMirrorUpdated = ensureMavenCentralMirror(androidProjectPath);
+    logs.push(`Android Gradle mirror setup: ${androidMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+
+    const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+    const localPropertiesPath = path.join(
+      androidProjectPath,
+      'local.properties',
+    );
+    if (sdkPath && !fs.existsSync(localPropertiesPath)) {
+      fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+      logs.push('Generated local.properties from ANDROID_HOME.');
+    }
+
+    if (ensureAapt2Override(androidProjectPath)) {
+      logs.push(
+        `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+      );
+    } else {
+      logs.push(
+        'AAPT2 override not applied because the configured AAPT2 binary was not found.',
+      );
+    }
+
+    if (ensureReferencedDebugKeystore(androidProjectPath)) {
+      logs.push(
+        'Referenced debug.keystore was made available at the Gradle project root.',
+      );
+    }
+
+    const gradlewPath = path.join(androidProjectPath, 'gradlew');
+    let gradleCommand = 'gradle';
+
+    if (fs.existsSync(gradlewPath)) {
+      try {
+        fs.chmodSync(gradlewPath, 0o755);
+      } catch {
+        // Non-fatal: chmod can fail on some filesystems; bash below can still
+        // execute a readable wrapper script.
+      }
+      gradleCommand = 'bash ./gradlew';
+      logs.push('Using the project Gradle Wrapper.');
+    } else {
+      // Do not generate a wrapper with a hard-coded version. Android projects
+      // may require a newer Gradle than the builder template, especially when
+      // they use a newer Android Gradle Plugin. The installed Gradle version
+      // is the user's explicit build environment and is used as-is.
+      logs.push(
+        'gradlew not found — using the installed Gradle version without generating a wrapper.',
+      );
+      try {
+        const { stdout } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = stdout
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(`Installed Gradle detected: ${versionLine?.trim() || 'unknown version'}`);
+      } catch (gradleErr: any) {
+        const error = `No project Gradle Wrapper and installed Gradle is unavailable: ${gradleErr.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    const command = `${gradleCommand} assembleDebug --no-daemon --stacktrace`;
+    logs.push(`Executing Gradle command: ${command}`);
+    const gradleEnvironment =
+      strategy.strategyName === 'react-native' || gradleCommand === 'bash ./gradlew'
+        ? getGradleEnvironment(androidProjectPath)
+        : process.env;
+    if (gradleEnvironment.JAVA_HOME !== process.env.JAVA_HOME) {
+      logs.push(`Using Gradle Java runtime: ${gradleEnvironment.JAVA_HOME}`);
+    }
+    try {
+      const { stdout, stderr } = await execAsync(command, {
+        cwd: androidProjectPath,
+        timeout: BUILD_TIMEOUT_MS,
+        env: gradleEnvironment,
+      });
+      if (stdout) logs.push(`[Gradle Output]: ${stdout.slice(-2000)}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr.slice(-1000)}`);
+    } catch (cmdErr: any) {
+      const stdout = cmdErr.stdout ? String(cmdErr.stdout).slice(-2000) : '';
+      const stderr = cmdErr.stderr ? String(cmdErr.stderr).slice(-2000) : '';
+      logs.push(`[Gradle Failure]: ${cmdErr.message}`);
+      if (stdout) logs.push(`[Gradle Output]: ${stdout}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr}`);
+
+      // A project Gradle wrapper may be present but unusable because its
+      // distribution is not cached or cannot be downloaded on Termux.
+      // Preserve wrapper-first behavior, but recover with the installed
+      // Gradle only for an identifiable wrapper bootstrap/network failure.
+      if (
+        !isGradleWrapperBootstrapFailure(cmdErr) &&
+        !isGradleJavaCompatibilityFailure(cmdErr)
+      ) {
+        return {
+          success: false,
+          logs,
+          error: `Gradle build failed: ${cmdErr.message}`,
+        };
+      }
+
+      logs.push(
+        'Gradle Wrapper bootstrap failed; checking the installed Gradle fallback.',
+      );
+
+      try {
+        const { stdout: versionOutput } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = versionOutput
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(
+          `Installed Gradle fallback available: ${versionLine?.trim() || 'unknown version'}`,
+        );
+
+        const fallbackCommand = 'gradle assembleDebug --no-daemon --stacktrace';
+        logs.push(`Executing fallback Gradle command: ${fallbackCommand}`);
+        const fallbackResult = await execAsync(fallbackCommand, {
+          cwd: androidProjectPath,
+          timeout: BUILD_TIMEOUT_MS,
+        });
+        if (fallbackResult.stdout) {
+          logs.push(`[Fallback Gradle Output]: ${String(fallbackResult.stdout).slice(-2000)}`);
+        }
+        if (fallbackResult.stderr) {
+          logs.push(`[Fallback Gradle Stderr]: ${String(fallbackResult.stderr).slice(-1000)}`);
+        }
+        logs.push('Installed Gradle fallback completed successfully.');
+      } catch (fallbackErr: any) {
+        const fallbackStdout = fallbackErr.stdout
+          ? String(fallbackErr.stdout).slice(-2000)
+          : '';
+        const fallbackStderr = fallbackErr.stderr
+          ? String(fallbackErr.stderr).slice(-2000)
+          : '';
+        logs.push(`[Fallback Gradle Failure]: ${fallbackErr.message}`);
+        if (fallbackStdout) logs.push(`[Fallback Gradle Output]: ${fallbackStdout}`);
+        if (fallbackStderr) logs.push(`[Fallback Gradle Stderr]: ${fallbackStderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Gradle wrapper and installed Gradle fallback failed: ${fallbackErr.message}`,
+        };
+      }
+    }
+
+    // Locate the actual APK produced by Gradle. Do not assume a filename —
+    // search the real output tree.
+    const apks = findApks(path.join(androidProjectPath, 'app/build/outputs/apk'));
+    if (!apks.length) {
+      const error = 'Gradle finished without errors but no APK was found in app/build/outputs/apk/. The build did not actually produce an artifact.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // Prefer a debug APK if multiple were produced (e.g. flavors).
+    const apkPath = apks.find(p => p.includes('debug')) ?? apks[0];
+
+    let validated: { size: number; sha256: string };
+    try {
+      validated = await assertRealApk(apkPath);
+    } catch (validationErr: any) {
+      logs.push(`Error: ${validationErr.message}`);
+      return { success: false, logs, error: validationErr.message };
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const propertiesPath = path.join(androidProjectPath, 'gradle.properties');
+      const properties = fs.existsSync(propertiesPath)
+        ? fs.readFileSync(propertiesPath, 'utf8')
+        : '';
+      const hermesEnabled = /^hermesEnabled\s*=\s*true\s*$/im.test(properties);
+
+      try {
+        const nativeLibraries = await validateReactNativeApkNativeRuntime(
+          apkPath,
+          hermesEnabled,
+        );
+        logs.push(
+          `React Native native runtime artifact check passed: ${nativeLibraries.join(', ')} (arm64-v8a).`,
+        );
+      } catch (runtimeArtifactError: any) {
+        const error = runtimeArtifactError.message || String(runtimeArtifactError);
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    logs.push(
+      `Build finished. Verified real APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`
+    );
+
+    return {
+      success: true,
+      logs,
+      outputPath: apkPath
+    };
+  } catch (err: any) {
+    logs.push(`Fatal build failure: ${err.message}`);
+    return {
+      success: false,
+      logs,
+      error: err.message
+    };
+  }
+}
+ && content[index + 1] === '
+      const tokenStart = index;
+      const quote = current;
+      const triple = content.slice(index, index + 3) === quote.repeat(3);
+      index += triple ? 3 : 1;
+      let value = '';
+      while (index < content.length) {
+        if (triple && content.slice(index, index + 3) === quote.repeat(3)) {
+          index += 3;
+          break;
+        }
+        if (!triple && content[index] === quote) {
+          index += 1;
+          break;
+        }
+        if (content[index] === '\\' && index + 1 < content.length) {
+          value += content[index + 1];
+          index += 2;
+        } else {
+          value += content[index];
+          index += 1;
+        }
+      }
+      tokens.push({ kind: 'string', value, start: tokenStart, end: index });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(current)) {
+      const tokenStart = index;
+      index += 1;
+      while (index < content.length && /[A-Za-z0-9_$]/.test(content[index])) index += 1;
+      tokens.push({ kind: 'identifier', value: content.slice(tokenStart, index), start: tokenStart, end: index });
+      continue;
+    }
+
+    tokens.push({ kind: 'punctuation', value: current, start: index, end: index + 1 });
+    index += 1;
+  }
+
+  return tokens;
+}
+
+function isTrustedGoogleMavenUrl(candidate: string): boolean {
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
+      parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A mirror counts only when its URL is a literal value assigned to url
+ * inside an executable Maven declaration. Comments, unrelated strings,
+ * mavenCentral(), and attacker-controlled hosts do not qualify.
+ */
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const tokens = tokenizeGradle(content);
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    if (tokens[index].kind !== 'identifier' || tokens[index].value !== 'maven') continue;
+    if (tokens[index + 1].value !== '{') continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const block = tokens.slice(index + 2, end - 1);
+    for (let cursor = 0; cursor < block.length; cursor += 1) {
+      if (block[cursor].kind !== 'identifier' || block[cursor].value !== 'url') continue;
+      if (cursor > 0 && block[cursor - 1].value === '.') continue;
+
+      let valueIndex = cursor + 1;
+      if (block[valueIndex]?.value === '=') valueIndex += 1;
+      if (block[valueIndex]?.kind === 'identifier' && block[valueIndex].value === 'uri') {
+        if (block[valueIndex + 1]?.value !== '(') continue;
+        valueIndex += 2;
+      }
+
+      const value = block[valueIndex];
+      if (value?.kind === 'string' && isTrustedGoogleMavenUrl(value.value)) return true;
+    }
+
+    index = end - 1;
+  }
+
+  return false;
+}
+
+/**
+ * Find executable repositories { ... } blocks. Token positions come from the
+ * comment/string-aware lexer, so commented examples and string contents are
+ * never considered insertion targets. Nested project scopes are all retained.
+ */
+function findGradleRepositoryBlocks(content: string): Array<{
+  openingEnd: number;
+  bodyStart: number;
+  bodyEnd: number;
+}> {
+  const tokens = tokenizeGradle(content);
+  const blocks: Array<{ openingEnd: number; bodyStart: number; bodyEnd: number }> = [];
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    const name = tokens[index];
+    const opening = tokens[index + 1];
+    if (
+      name.kind !== 'identifier' ||
+      name.value !== 'repositories' ||
+      opening.value !== '{'
+    ) continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const closing = tokens[end - 1];
+    blocks.push({
+      openingEnd: opening.end,
+      bodyStart: opening.end,
+      bodyEnd: closing.start,
+    });
+    index += 1;
+  }
+
+  return blocks;
+}
+
+function hasGoogleMavenCentralMirrorInRepositoryScope(
+  content: string,
+  scope: { bodyStart: number; bodyEnd: number },
+  allScopes: Array<{ bodyStart: number; bodyEnd: number }>,
+): boolean {
+  // Exclude nested repositories blocks: each repository scope must prove its
+  // own mirror declaration rather than inheriting one from a child scope.
+  const nestedScopes = allScopes
+    .filter((candidate) =>
+      candidate.bodyStart > scope.bodyStart &&
+      candidate.bodyEnd < scope.bodyEnd
+    )
+    .filter((candidate, _index, candidates) =>
+      !candidates.some((other) =>
+        other !== candidate &&
+        other.bodyStart > scope.bodyStart &&
+        other.bodyEnd < candidate.bodyStart &&
+        other.bodyEnd > candidate.bodyEnd
+      )
+    )
+    .sort((left, right) => left.bodyStart - right.bodyStart);
+
+  let cursor = scope.bodyStart;
+  for (const nested of nestedScopes) {
+    if (nested.bodyStart > cursor &&
+        hasGoogleMavenCentralMirror(content.slice(cursor, nested.bodyStart))) {
+      return true;
+    }
+    cursor = Math.max(cursor, nested.bodyEnd);
+  }
+
+  return cursor < scope.bodyEnd &&
+    hasGoogleMavenCentralMirror(content.slice(cursor, scope.bodyEnd));
+}
+
+/**
+ * Insert a trusted Maven Central mirror before existing repositories in the
+ * generated Android Gradle project. Only executable, balanced repository
+ * blocks are edited; comments and strings are ignored by the lexer.
+ */
+export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
+  const files = [
+    path.join(androidProjectPath, 'settings.gradle'),
+    path.join(androidProjectPath, 'settings.gradle.kts'),
+    path.join(androidProjectPath, 'build.gradle'),
+    path.join(androidProjectPath, 'build.gradle.kts'),
+    path.join(androidProjectPath, 'app', 'build.gradle'),
+    path.join(androidProjectPath, 'app', 'build.gradle.kts'),
+  ];
+  let updated = false;
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) continue;
+    const content = fs.readFileSync(filePath, 'utf8');
+    const kotlinDsl = filePath.endsWith('.kts');
+    const repository = kotlinDsl
+      ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+      : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
+
+    const insertions = findGradleRepositoryBlocks(content)
+      .filter((block, _index, allBlocks) =>
+        !hasGoogleMavenCentralMirrorInRepositoryScope(content, block, allBlocks)
+      )
+      .map((block) => block.openingEnd)
+      .sort((left, right) => right - left);
+
+    let next = content;
+    for (const position of insertions) {
+      next = next.slice(0, position) + '\n        ' + repository + next.slice(position);
+    }
+    if (next !== content) {
+      fs.writeFileSync(filePath, next);
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+function getGradleEnvironment(androidProjectPath: string): NodeJS.ProcessEnv {
+  const requiredVersion = detectProjectJavaVersion(androidProjectPath);
+
+  // Use the project's required JDK when it is installed.
+  // If Java 21 is required but unavailable, fall back to Java 17 only so
+  // the actual Gradle/Javac error is preserved instead of failing silently.
+  const selectedHome =
+    findJavaHome(requiredVersion) ??
+    (requiredVersion === 21 ? findJavaHome(17) : undefined);
+
+  if (!selectedHome) return process.env;
+
+  return {
+    ...process.env,
+    JAVA_HOME: selectedHome,
+    PATH: `${path.join(selectedHome, 'bin')}${path.delimiter}${process.env.PATH || ''}`,
+  };
+}
+export function isGradleJavaCompatibilityFailure(error: unknown): boolean {
+  const text = commandErrorText(error);
+  return /Unsupported class file major version|requires Java .* to run|Could not determine java version/i.test(text);
+}
+
+function shellQuote(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+export interface FlutterExecutor {
+  mode: 'native' | 'ubuntu-proot';
+  commandPrefix: string;
+  displayCommand: string;
+  executable: string;
+  prefixArgs: string[];
+}
+
+/**
+ * Resolve a Flutter executable that can actually run in the current Termux
+ * environment. A Flutter checkout can exist on the Termux filesystem while
+ * its bundled Dart ELF cannot execute there. In that case use the working
+ * Ubuntu PRoot Flutter SDK instead of repeatedly invoking the broken host
+ * SDK.
+ */
+async function resolveFlutterExecutor(projectPath: string): Promise<FlutterExecutor> {
+  const prootDistro = process.env.FLUTTER_PROOT_DISTRO || 'ubuntu';
+  const prootFlutter = process.env.FLUTTER_PROOT_PATH || '/opt/flutter/bin/flutter';
+
+  try {
+    await execAsync('command -v flutter', { cwd: projectPath, timeout: 5_000, maxBuffer: 64 * 1024 });
+    const dartPath = path.join(process.env.HOME || '', 'flutter', 'bin', 'cache', 'dart-sdk', 'bin', 'dart');
+
+    // Termux Flutter commonly leaves a script on PATH even when the bundled
+    // Dart ELF is not executable. Prefer the known-good Ubuntu PRoot SDK when
+    // that broken-Dart signature is present.
+    if (dartPath && fs.existsSync(dartPath)) {
+      try {
+        await execAsync('timeout 12s flutter --version', {
+          cwd: projectPath,
+          timeout: 15_000,
+          maxBuffer: 128 * 1024,
+        });
+        return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+      } catch {
+        // Fall through to the Ubuntu PRoot Flutter SDK.
+      }
+    } else {
+      return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+    }
+  } catch {
+    // No native Flutter command; try the configured Ubuntu PRoot SDK.
+  }
+
+  try {
+    await execAsync(
+      'proot-distro login ' + shellQuote(prootDistro) + ' -- ' + shellQuote(prootFlutter) + ' --version',
+      { cwd: projectPath, timeout: 30_000, maxBuffer: 128 * 1024 },
+    );
+  } catch (error) {
+    throw new Error(
+      'No runnable Flutter SDK found. Native Termux Flutter is unavailable/broken and ' +
+      prootDistro + ':' + prootFlutter + ' could not be executed: ' + commandErrorText(error),
+    );
+  }
+
+  const inner = [
+    'export ANDROID_HOME=/opt/android-sdk',
+    'export ANDROID_SDK_ROOT=/opt/android-sdk',
+    'if command -v java >/dev/null 2>&1; then export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"; fi',
+    'cd ' + shellQuote(projectPath),
+    shellQuote(prootFlutter) + ' "$@"',
+  ].join('; ');
+
+  return {
+    mode: 'ubuntu-proot',
+    commandPrefix: 'proot-distro login ' + shellQuote(prootDistro) + ' -- sh -lc ' + shellQuote(inner) + ' --',
+    displayCommand: 'proot-distro login ' + prootDistro + ' -- ' + prootFlutter,
+    executable: 'proot-distro',
+    prefixArgs: ['login', prootDistro, '--', 'sh', '-lc', inner, '--'],
+  };
+}
+
+export function flutterCommand(executor: FlutterExecutor, command: string | string[]): string {
+  if (typeof command === 'string') {
+    // These call sites use fixed, application-authored Flutter subcommands.
+    if (executor.mode === 'native') return executor.commandPrefix + ' ' + command;
+    return executor.commandPrefix + ' ' + command.split(' ').map(shellQuote).join(' ');
+  }
+
+  // Keep each argument distinct and quote it for both native-shell and PRoot
+  // execution. In particular, generated filesystem paths must never be
+  // concatenated into a shell command as raw user-influenced text.
+  return executor.commandPrefix + ' ' + command.map(shellQuote).join(' ');
+}
+
+export async function executeBuildJob(
+  projectPath: string,
+  strategy: BuildStrategy,
+  appName?: string,
+): Promise<BuildJobResult> {
+  const logs: string[] = [];
+  let syncedAndroidProjectPath: string | undefined;
+
+  if (strategy.strategyName === 'unknown') {
+    return {
+      success: false,
+      logs: ['Error: Unknown build strategy.'],
+      error: 'Invalid strategy'
+    };
+  }
+
+  try {
+    if (!fs.existsSync(projectPath)) {
+      fs.mkdirSync(projectPath, { recursive: true });
+    }
+
+    logs.push(`Starting build execution for strategy: ${strategy.strategyName}`);
+
+    // If Web Wrapper strategy, build web app first then inject Android template
+    if (strategy.strategyName === 'web-wrapper') {
+      logs.push('Building web application before Android wrapper...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested web project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      logs.push('Injecting Android WebView Wrapper Template...');
+      injectAndroidWrapper(
+        projectPath,
+        webBuild.outputDir,
+        appName || 'GeneratedApp',
+      );
+      logs.push('Android WebView template successfully generated.');
+    }
+
+    if (strategy.strategyName === 'capacitor') {
+      logs.push('Building Capacitor web assets before Android sync...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested Capacitor project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Capacitor web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      try {
+        const syncResult = await syncCapacitorAndroid(webProjectPath);
+        logs.push(...syncResult.logs);
+        syncedAndroidProjectPath = syncResult.androidProjectPath;
+        logs.push(`Capacitor Android project ready at ${syncedAndroidProjectPath}.`);
+      } catch (syncError: any) {
+        const error = `Capacitor Android sync failed: ${syncError.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const packageJsonPath = path.join(projectPath, 'package.json');
+      let packageJson: Record<string, unknown> = {};
+      try {
+        packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as Record<string, unknown>;
+      } catch (error: any) {
+        const message = `React Native dependency setup failed: ${error.message}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const dependencies = {
+        ...((packageJson.dependencies as Record<string, unknown> | undefined) ?? {}),
+        ...((packageJson.devDependencies as Record<string, unknown> | undefined) ?? {}),
+      };
+      // app.json is also used by plain React Native projects and is not
+      // sufficient evidence that Expo is installed. Only invoke Expo prebuild
+      // when the project explicitly declares the Expo runtime dependency.
+      const usesExpo = typeof dependencies.expo === 'string';
+
+      const installPlan = nodeInstallCommand(projectPath);
+      logs.push(
+        `Installing React Native dependencies from ${installPlan.cwd}: ${installPlan.command}`,
+      );
+      try {
+        const installResult = await execAsync(installPlan.command, {
+          cwd: installPlan.cwd,
+          timeout: BUILD_TIMEOUT_MS,
+          env: process.env,
+        });
+        if (installResult.stdout) logs.push(`[Dependency stdout]: ${installResult.stdout.slice(-4000)}`);
+        if (installResult.stderr) logs.push(`[Dependency stderr]: ${installResult.stderr.slice(-2000)}`);
+      } catch (installError: any) {
+        const message = `React Native dependency installation failed: ${commandErrorText(installError)}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && usesExpo) {
+        logs.push('Expo Android project missing; running local Expo prebuild.');
+        try {
+          const prebuild = await execAsync('npx expo prebuild --platform android --no-install --non-interactive', {
+            cwd: projectPath,
+            timeout: BUILD_TIMEOUT_MS,
+            env: process.env,
+          });
+          if (prebuild.stdout) logs.push(`[Expo prebuild stdout]: ${prebuild.stdout.slice(-4000)}`);
+          if (prebuild.stderr) logs.push(`[Expo prebuild stderr]: ${prebuild.stderr.slice(-2000)}`);
+        } catch (prebuildError: any) {
+          const message = `Expo Android prebuild failed: ${commandErrorText(prebuildError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && !usesExpo) {
+        logs.push('Bare React Native Android platform missing; generating it with the version-pinned React Native Community CLI.');
+        try {
+          const generated = await generateReactNativeAndroidScaffold(
+            projectPath,
+            dependencies['react-native'],
+          );
+          logs.push(`Generated Android platform with React Native ${generated.reactNativeVersion} / Community CLI ${generated.cliVersion} at ${generated.androidPath}.`);
+        } catch (scaffoldError: any) {
+          const message = `Bare React Native Android scaffold generation failed: ${commandErrorText(scaffoldError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath)) {
+        const message = usesExpo
+          ? 'Expo prebuild completed without producing an Android Gradle project.'
+          : 'Bare React Native scaffold generation completed without producing a usable Android Gradle project.';
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const reactNativeAndroidProject = findAndroidProjectRoot(projectPath);
+      if (reactNativeAndroidProject) {
+        ensureReactNativeHermesCommand(projectPath, reactNativeAndroidProject, logs);
+        ensureReactNativeTermuxCmakeTooling(projectPath, reactNativeAndroidProject, logs);
+        const reactNativeMirrorUpdated = ensureMavenCentralMirror(reactNativeAndroidProject);
+        logs.push(`React Native Gradle mirror setup: ${reactNativeMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      }
+      if (reactNativeAndroidProject && !fs.existsSync(path.join(reactNativeAndroidProject, 'gradlew'))) {
+        const reactNativePluginRoot = path.join(projectPath, 'node_modules', '@react-native', 'gradle-plugin');
+        const pluginWrapper = path.join(reactNativePluginRoot, 'gradlew');
+        const pluginWrapperDir = path.join(reactNativePluginRoot, 'gradle');
+        if (fs.existsSync(pluginWrapper) && fs.existsSync(pluginWrapperDir)) {
+          fs.copyFileSync(pluginWrapper, path.join(reactNativeAndroidProject, 'gradlew'));
+          fs.cpSync(pluginWrapperDir, path.join(reactNativeAndroidProject, 'gradle'), { recursive: true, force: true });
+          fs.chmodSync(path.join(reactNativeAndroidProject, 'gradlew'), 0o755);
+          logs.push('Using the React Native Gradle plugin wrapper for a compatible Gradle toolchain.');
+        }
+      }
+      logs.push('React Native project dependencies are ready for the Android Gradle build.');
+    }
+
+    // Flutter projects must be built through the Flutter CLI so Flutter owns
+    // Android project configuration, plugin resolution, and the Gradle invocation.
+    // Do not route Flutter through the generic Gradle strategy.
+    if (strategy.strategyName === 'flutter') {
+      const flutterAndroidPath = path.join(projectPath, 'android');
+
+      let flutterExecutor: FlutterExecutor;
+      try {
+        flutterExecutor = await resolveFlutterExecutor(projectPath);
+      } catch (resolveErr: any) {
+        const error = resolveErr.message || 'Flutter SDK could not be resolved.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      if (flutterExecutor.mode === 'ubuntu-proot') {
+        logs.push('Native Termux Flutter is not runnable; using Ubuntu PRoot Flutter SDK.');
+        logs.push('Flutter PRoot SDK: /opt/flutter/bin/flutter');
+        logs.push('Flutter Android SDK: /opt/android-sdk');
+      } else {
+        logs.push('Using the native Flutter SDK.');
+      }
+
+      try {
+        if (!fs.existsSync(flutterAndroidPath)) {
+          logs.push(
+            'Flutter Android platform missing; generating it with flutter create --platforms=android.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else if (!isFlutterAndroidProjectCompatible(flutterAndroidPath)) {
+          logs.push(
+            'Existing Flutter Android platform is unsupported by the installed Flutter SDK.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else {
+          logs.push('Existing Flutter Android platform is Flutter-compatible.');
+        }
+      } catch (flutterCreateErr: any) {
+        const error = 'Flutter Android platform generation/recovery failed: ' + flutterCreateErr.message;
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+
+      if (!fs.existsSync(path.join(projectPath, 'android', 'app'))) {
+        const error = 'Flutter Android platform is not available after compatibility recovery: android/app is missing.';
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+      const flutterAndroidProjectPath = path.join(projectPath, 'android');
+      const flutterMirrorUpdated = ensureMavenCentralMirror(flutterAndroidProjectPath);
+      logs.push(`Flutter Gradle mirror setup: ${flutterMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+      const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
+
+      if (sdkPath) {
+        fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+        logs.push('Generated local.properties from ANDROID_HOME.');
+      }
+
+      if (ensureAapt2Override(flutterAndroidProjectPath)) {
+        logs.push(
+          `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+        );
+      }
+
+      const flutterEnvironment = getGradleEnvironment(flutterAndroidProjectPath);
+      logs.push(`Flutter Android build environment: JAVA_HOME=${flutterEnvironment.JAVA_HOME || 'default'}`);
+
+      const flutterPubGetCommand = flutterCommand(flutterExecutor, 'pub get');
+      const flutterBuildCommand = flutterCommand(flutterExecutor, 'build apk --debug');
+      logs.push(`Executing Flutter command: ${flutterExecutor.displayCommand} pub get && ${flutterExecutor.displayCommand} build apk --debug`);
+
+      try {
+        const { stdout, stderr } = await execAsync(flutterPubGetCommand + ' && ' + flutterBuildCommand, {
+          cwd: projectPath,
+          timeout: BUILD_TIMEOUT_MS,
+          env: flutterEnvironment,
+        });
+        if (stdout) logs.push(`[Flutter Output]: ${stdout.slice(-4000)}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr.slice(-2000)}`);
+      } catch (flutterErr: any) {
+        const stdout = flutterErr.stdout ? String(flutterErr.stdout).slice(-4000) : '';
+        const stderr = flutterErr.stderr ? String(flutterErr.stderr).slice(-4000) : '';
+        logs.push(`[Flutter Failure]: ${flutterErr.message}`);
+        if (stdout) logs.push(`[Flutter Output]: ${stdout}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Flutter APK build failed: ${flutterErr.message}`,
+        };
+      }
+
+      const flutterApks = findApks(path.join(projectPath, 'build', 'app', 'outputs', 'flutter-apk'));
+      if (!flutterApks.length) {
+        const error = 'Flutter completed without errors but no APK was found in build/app/outputs/flutter-apk/.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      const apkPath = flutterApks.find(p => p.endsWith('app-debug.apk')) ?? flutterApks.find(p => p.includes('debug')) ?? flutterApks[0];
+
+      let validated: { size: number; sha256: string };
+      try {
+        validated = await assertRealApk(apkPath);
+      } catch (validationErr: any) {
+        logs.push(`Error: ${validationErr.message}`);
+        return { success: false, logs, error: validationErr.message };
+      }
+
+      logs.push(
+        `Build finished. Verified real Flutter APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`,
+      );
+
+      return {
+        success: true,
+        logs,
+        outputPath: apkPath,
+      };
+    }
+    const androidProjectPath =
+      syncedAndroidProjectPath && fs.existsSync(path.join(syncedAndroidProjectPath, 'app'))
+        ? syncedAndroidProjectPath
+        : findAndroidProjectRoot(projectPath);
+    if (!androidProjectPath) {
+      const error =
+        'No Android Gradle project with an app/ module was found.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // A real native Android build requires an app/ module to exist.
+    // If it doesn't, there is nothing to build — fail honestly instead
+    // of pretending a build happened.
+    const appDir = path.join(androidProjectPath, 'app');
+    if (!fs.existsSync(appDir)) {
+      const error = 'No Android app module (app/) found — cannot run a Gradle build.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    const androidMirrorUpdated = ensureMavenCentralMirror(androidProjectPath);
+    logs.push(`Android Gradle mirror setup: ${androidMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+
+    const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+    const localPropertiesPath = path.join(
+      androidProjectPath,
+      'local.properties',
+    );
+    if (sdkPath && !fs.existsSync(localPropertiesPath)) {
+      fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+      logs.push('Generated local.properties from ANDROID_HOME.');
+    }
+
+    if (ensureAapt2Override(androidProjectPath)) {
+      logs.push(
+        `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+      );
+    } else {
+      logs.push(
+        'AAPT2 override not applied because the configured AAPT2 binary was not found.',
+      );
+    }
+
+    if (ensureReferencedDebugKeystore(androidProjectPath)) {
+      logs.push(
+        'Referenced debug.keystore was made available at the Gradle project root.',
+      );
+    }
+
+    const gradlewPath = path.join(androidProjectPath, 'gradlew');
+    let gradleCommand = 'gradle';
+
+    if (fs.existsSync(gradlewPath)) {
+      try {
+        fs.chmodSync(gradlewPath, 0o755);
+      } catch {
+        // Non-fatal: chmod can fail on some filesystems; bash below can still
+        // execute a readable wrapper script.
+      }
+      gradleCommand = 'bash ./gradlew';
+      logs.push('Using the project Gradle Wrapper.');
+    } else {
+      // Do not generate a wrapper with a hard-coded version. Android projects
+      // may require a newer Gradle than the builder template, especially when
+      // they use a newer Android Gradle Plugin. The installed Gradle version
+      // is the user's explicit build environment and is used as-is.
+      logs.push(
+        'gradlew not found — using the installed Gradle version without generating a wrapper.',
+      );
+      try {
+        const { stdout } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = stdout
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(`Installed Gradle detected: ${versionLine?.trim() || 'unknown version'}`);
+      } catch (gradleErr: any) {
+        const error = `No project Gradle Wrapper and installed Gradle is unavailable: ${gradleErr.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    const command = `${gradleCommand} assembleDebug --no-daemon --stacktrace`;
+    logs.push(`Executing Gradle command: ${command}`);
+    const gradleEnvironment =
+      strategy.strategyName === 'react-native' || gradleCommand === 'bash ./gradlew'
+        ? getGradleEnvironment(androidProjectPath)
+        : process.env;
+    if (gradleEnvironment.JAVA_HOME !== process.env.JAVA_HOME) {
+      logs.push(`Using Gradle Java runtime: ${gradleEnvironment.JAVA_HOME}`);
+    }
+    try {
+      const { stdout, stderr } = await execAsync(command, {
+        cwd: androidProjectPath,
+        timeout: BUILD_TIMEOUT_MS,
+        env: gradleEnvironment,
+      });
+      if (stdout) logs.push(`[Gradle Output]: ${stdout.slice(-2000)}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr.slice(-1000)}`);
+    } catch (cmdErr: any) {
+      const stdout = cmdErr.stdout ? String(cmdErr.stdout).slice(-2000) : '';
+      const stderr = cmdErr.stderr ? String(cmdErr.stderr).slice(-2000) : '';
+      logs.push(`[Gradle Failure]: ${cmdErr.message}`);
+      if (stdout) logs.push(`[Gradle Output]: ${stdout}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr}`);
+
+      // A project Gradle wrapper may be present but unusable because its
+      // distribution is not cached or cannot be downloaded on Termux.
+      // Preserve wrapper-first behavior, but recover with the installed
+      // Gradle only for an identifiable wrapper bootstrap/network failure.
+      if (
+        !isGradleWrapperBootstrapFailure(cmdErr) &&
+        !isGradleJavaCompatibilityFailure(cmdErr)
+      ) {
+        return {
+          success: false,
+          logs,
+          error: `Gradle build failed: ${cmdErr.message}`,
+        };
+      }
+
+      logs.push(
+        'Gradle Wrapper bootstrap failed; checking the installed Gradle fallback.',
+      );
+
+      try {
+        const { stdout: versionOutput } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = versionOutput
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(
+          `Installed Gradle fallback available: ${versionLine?.trim() || 'unknown version'}`,
+        );
+
+        const fallbackCommand = 'gradle assembleDebug --no-daemon --stacktrace';
+        logs.push(`Executing fallback Gradle command: ${fallbackCommand}`);
+        const fallbackResult = await execAsync(fallbackCommand, {
+          cwd: androidProjectPath,
+          timeout: BUILD_TIMEOUT_MS,
+        });
+        if (fallbackResult.stdout) {
+          logs.push(`[Fallback Gradle Output]: ${String(fallbackResult.stdout).slice(-2000)}`);
+        }
+        if (fallbackResult.stderr) {
+          logs.push(`[Fallback Gradle Stderr]: ${String(fallbackResult.stderr).slice(-1000)}`);
+        }
+        logs.push('Installed Gradle fallback completed successfully.');
+      } catch (fallbackErr: any) {
+        const fallbackStdout = fallbackErr.stdout
+          ? String(fallbackErr.stdout).slice(-2000)
+          : '';
+        const fallbackStderr = fallbackErr.stderr
+          ? String(fallbackErr.stderr).slice(-2000)
+          : '';
+        logs.push(`[Fallback Gradle Failure]: ${fallbackErr.message}`);
+        if (fallbackStdout) logs.push(`[Fallback Gradle Output]: ${fallbackStdout}`);
+        if (fallbackStderr) logs.push(`[Fallback Gradle Stderr]: ${fallbackStderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Gradle wrapper and installed Gradle fallback failed: ${fallbackErr.message}`,
+        };
+      }
+    }
+
+    // Locate the actual APK produced by Gradle. Do not assume a filename —
+    // search the real output tree.
+    const apks = findApks(path.join(androidProjectPath, 'app/build/outputs/apk'));
+    if (!apks.length) {
+      const error = 'Gradle finished without errors but no APK was found in app/build/outputs/apk/. The build did not actually produce an artifact.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // Prefer a debug APK if multiple were produced (e.g. flavors).
+    const apkPath = apks.find(p => p.includes('debug')) ?? apks[0];
+
+    let validated: { size: number; sha256: string };
+    try {
+      validated = await assertRealApk(apkPath);
+    } catch (validationErr: any) {
+      logs.push(`Error: ${validationErr.message}`);
+      return { success: false, logs, error: validationErr.message };
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const propertiesPath = path.join(androidProjectPath, 'gradle.properties');
+      const properties = fs.existsSync(propertiesPath)
+        ? fs.readFileSync(propertiesPath, 'utf8')
+        : '';
+      const hermesEnabled = /^hermesEnabled\s*=\s*true\s*$/im.test(properties);
+
+      try {
+        const nativeLibraries = await validateReactNativeApkNativeRuntime(
+          apkPath,
+          hermesEnabled,
+        );
+        logs.push(
+          `React Native native runtime artifact check passed: ${nativeLibraries.join(', ')} (arm64-v8a).`,
+        );
+      } catch (runtimeArtifactError: any) {
+        const error = runtimeArtifactError.message || String(runtimeArtifactError);
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    logs.push(
+      `Build finished. Verified real APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`
+    );
+
+    return {
+      success: true,
+      logs,
+      outputPath: apkPath
+    };
+  } catch (err: any) {
+    logs.push(`Fatal build failure: ${err.message}`);
+    return {
+      success: false,
+      logs,
+      error: err.message
+    };
+  }
+}
+) {
+          value += '
+      const tokenStart = index;
+      const quote = current;
+      const triple = content.slice(index, index + 3) === quote.repeat(3);
+      index += triple ? 3 : 1;
+      let value = '';
+      while (index < content.length) {
+        if (triple && content.slice(index, index + 3) === quote.repeat(3)) {
+          index += 3;
+          break;
+        }
+        if (!triple && content[index] === quote) {
+          index += 1;
+          break;
+        }
+        if (content[index] === '\\' && index + 1 < content.length) {
+          value += content[index + 1];
+          index += 2;
+        } else {
+          value += content[index];
+          index += 1;
+        }
+      }
+      tokens.push({ kind: 'string', value, start: tokenStart, end: index });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(current)) {
+      const tokenStart = index;
+      index += 1;
+      while (index < content.length && /[A-Za-z0-9_$]/.test(content[index])) index += 1;
+      tokens.push({ kind: 'identifier', value: content.slice(tokenStart, index), start: tokenStart, end: index });
+      continue;
+    }
+
+    tokens.push({ kind: 'punctuation', value: current, start: index, end: index + 1 });
+    index += 1;
+  }
+
+  return tokens;
+}
+
+function isTrustedGoogleMavenUrl(candidate: string): boolean {
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'maven-central.storage-download.googleapis.com' &&
+      parsed.pathname.replace(/\/+$/, '') === '/maven2' &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A mirror counts only when its URL is a literal value assigned to url
+ * inside an executable Maven declaration. Comments, unrelated strings,
+ * mavenCentral(), and attacker-controlled hosts do not qualify.
+ */
+export function hasGoogleMavenCentralMirror(content: string): boolean {
+  const tokens = tokenizeGradle(content);
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    if (tokens[index].kind !== 'identifier' || tokens[index].value !== 'maven') continue;
+    if (tokens[index + 1].value !== '{') continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const block = tokens.slice(index + 2, end - 1);
+    for (let cursor = 0; cursor < block.length; cursor += 1) {
+      if (block[cursor].kind !== 'identifier' || block[cursor].value !== 'url') continue;
+      if (cursor > 0 && block[cursor - 1].value === '.') continue;
+
+      let valueIndex = cursor + 1;
+      if (block[valueIndex]?.value === '=') valueIndex += 1;
+      if (block[valueIndex]?.kind === 'identifier' && block[valueIndex].value === 'uri') {
+        if (block[valueIndex + 1]?.value !== '(') continue;
+        valueIndex += 2;
+      }
+
+      const value = block[valueIndex];
+      if (value?.kind === 'string' && isTrustedGoogleMavenUrl(value.value)) return true;
+    }
+
+    index = end - 1;
+  }
+
+  return false;
+}
+
+/**
+ * Find executable repositories { ... } blocks. Token positions come from the
+ * comment/string-aware lexer, so commented examples and string contents are
+ * never considered insertion targets. Nested project scopes are all retained.
+ */
+function findGradleRepositoryBlocks(content: string): Array<{
+  openingEnd: number;
+  bodyStart: number;
+  bodyEnd: number;
+}> {
+  const tokens = tokenizeGradle(content);
+  const blocks: Array<{ openingEnd: number; bodyStart: number; bodyEnd: number }> = [];
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    const name = tokens[index];
+    const opening = tokens[index + 1];
+    if (
+      name.kind !== 'identifier' ||
+      name.value !== 'repositories' ||
+      opening.value !== '{'
+    ) continue;
+
+    let depth = 1;
+    let end = index + 2;
+    for (; end < tokens.length && depth > 0; end += 1) {
+      if (tokens[end].value === '{') depth += 1;
+      else if (tokens[end].value === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+
+    const closing = tokens[end - 1];
+    blocks.push({
+      openingEnd: opening.end,
+      bodyStart: opening.end,
+      bodyEnd: closing.start,
+    });
+    index += 1;
+  }
+
+  return blocks;
+}
+
+function hasGoogleMavenCentralMirrorInRepositoryScope(
+  content: string,
+  scope: { bodyStart: number; bodyEnd: number },
+  allScopes: Array<{ bodyStart: number; bodyEnd: number }>,
+): boolean {
+  // Exclude nested repositories blocks: each repository scope must prove its
+  // own mirror declaration rather than inheriting one from a child scope.
+  const nestedScopes = allScopes
+    .filter((candidate) =>
+      candidate.bodyStart > scope.bodyStart &&
+      candidate.bodyEnd < scope.bodyEnd
+    )
+    .filter((candidate, _index, candidates) =>
+      !candidates.some((other) =>
+        other !== candidate &&
+        other.bodyStart > scope.bodyStart &&
+        other.bodyEnd < candidate.bodyStart &&
+        other.bodyEnd > candidate.bodyEnd
+      )
+    )
+    .sort((left, right) => left.bodyStart - right.bodyStart);
+
+  let cursor = scope.bodyStart;
+  for (const nested of nestedScopes) {
+    if (nested.bodyStart > cursor &&
+        hasGoogleMavenCentralMirror(content.slice(cursor, nested.bodyStart))) {
+      return true;
+    }
+    cursor = Math.max(cursor, nested.bodyEnd);
+  }
+
+  return cursor < scope.bodyEnd &&
+    hasGoogleMavenCentralMirror(content.slice(cursor, scope.bodyEnd));
+}
+
+/**
+ * Insert a trusted Maven Central mirror before existing repositories in the
+ * generated Android Gradle project. Only executable, balanced repository
+ * blocks are edited; comments and strings are ignored by the lexer.
+ */
+export function ensureMavenCentralMirror(androidProjectPath: string): boolean {
+  const files = [
+    path.join(androidProjectPath, 'settings.gradle'),
+    path.join(androidProjectPath, 'settings.gradle.kts'),
+    path.join(androidProjectPath, 'build.gradle'),
+    path.join(androidProjectPath, 'build.gradle.kts'),
+    path.join(androidProjectPath, 'app', 'build.gradle'),
+    path.join(androidProjectPath, 'app', 'build.gradle.kts'),
+  ];
+  let updated = false;
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) continue;
+    const content = fs.readFileSync(filePath, 'utf8');
+    const kotlinDsl = filePath.endsWith('.kts');
+    const repository = kotlinDsl
+      ? 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+      : 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
+
+    const insertions = findGradleRepositoryBlocks(content)
+      .filter((block, _index, allBlocks) =>
+        !hasGoogleMavenCentralMirrorInRepositoryScope(content, block, allBlocks)
+      )
+      .map((block) => block.openingEnd)
+      .sort((left, right) => right - left);
+
+    let next = content;
+    for (const position of insertions) {
+      next = next.slice(0, position) + '\n        ' + repository + next.slice(position);
+    }
+    if (next !== content) {
+      fs.writeFileSync(filePath, next);
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+function getGradleEnvironment(androidProjectPath: string): NodeJS.ProcessEnv {
+  const requiredVersion = detectProjectJavaVersion(androidProjectPath);
+
+  // Use the project's required JDK when it is installed.
+  // If Java 21 is required but unavailable, fall back to Java 17 only so
+  // the actual Gradle/Javac error is preserved instead of failing silently.
+  const selectedHome =
+    findJavaHome(requiredVersion) ??
+    (requiredVersion === 21 ? findJavaHome(17) : undefined);
+
+  if (!selectedHome) return process.env;
+
+  return {
+    ...process.env,
+    JAVA_HOME: selectedHome,
+    PATH: `${path.join(selectedHome, 'bin')}${path.delimiter}${process.env.PATH || ''}`,
+  };
+}
+export function isGradleJavaCompatibilityFailure(error: unknown): boolean {
+  const text = commandErrorText(error);
+  return /Unsupported class file major version|requires Java .* to run|Could not determine java version/i.test(text);
+}
+
+function shellQuote(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+export interface FlutterExecutor {
+  mode: 'native' | 'ubuntu-proot';
+  commandPrefix: string;
+  displayCommand: string;
+  executable: string;
+  prefixArgs: string[];
+}
+
+/**
+ * Resolve a Flutter executable that can actually run in the current Termux
+ * environment. A Flutter checkout can exist on the Termux filesystem while
+ * its bundled Dart ELF cannot execute there. In that case use the working
+ * Ubuntu PRoot Flutter SDK instead of repeatedly invoking the broken host
+ * SDK.
+ */
+async function resolveFlutterExecutor(projectPath: string): Promise<FlutterExecutor> {
+  const prootDistro = process.env.FLUTTER_PROOT_DISTRO || 'ubuntu';
+  const prootFlutter = process.env.FLUTTER_PROOT_PATH || '/opt/flutter/bin/flutter';
+
+  try {
+    await execAsync('command -v flutter', { cwd: projectPath, timeout: 5_000, maxBuffer: 64 * 1024 });
+    const dartPath = path.join(process.env.HOME || '', 'flutter', 'bin', 'cache', 'dart-sdk', 'bin', 'dart');
+
+    // Termux Flutter commonly leaves a script on PATH even when the bundled
+    // Dart ELF is not executable. Prefer the known-good Ubuntu PRoot SDK when
+    // that broken-Dart signature is present.
+    if (dartPath && fs.existsSync(dartPath)) {
+      try {
+        await execAsync('timeout 12s flutter --version', {
+          cwd: projectPath,
+          timeout: 15_000,
+          maxBuffer: 128 * 1024,
+        });
+        return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+      } catch {
+        // Fall through to the Ubuntu PRoot Flutter SDK.
+      }
+    } else {
+      return { mode: 'native', commandPrefix: 'flutter', displayCommand: 'flutter', executable: 'flutter', prefixArgs: [] };
+    }
+  } catch {
+    // No native Flutter command; try the configured Ubuntu PRoot SDK.
+  }
+
+  try {
+    await execAsync(
+      'proot-distro login ' + shellQuote(prootDistro) + ' -- ' + shellQuote(prootFlutter) + ' --version',
+      { cwd: projectPath, timeout: 30_000, maxBuffer: 128 * 1024 },
+    );
+  } catch (error) {
+    throw new Error(
+      'No runnable Flutter SDK found. Native Termux Flutter is unavailable/broken and ' +
+      prootDistro + ':' + prootFlutter + ' could not be executed: ' + commandErrorText(error),
+    );
+  }
+
+  const inner = [
+    'export ANDROID_HOME=/opt/android-sdk',
+    'export ANDROID_SDK_ROOT=/opt/android-sdk',
+    'if command -v java >/dev/null 2>&1; then export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"; fi',
+    'cd ' + shellQuote(projectPath),
+    shellQuote(prootFlutter) + ' "$@"',
+  ].join('; ');
+
+  return {
+    mode: 'ubuntu-proot',
+    commandPrefix: 'proot-distro login ' + shellQuote(prootDistro) + ' -- sh -lc ' + shellQuote(inner) + ' --',
+    displayCommand: 'proot-distro login ' + prootDistro + ' -- ' + prootFlutter,
+    executable: 'proot-distro',
+    prefixArgs: ['login', prootDistro, '--', 'sh', '-lc', inner, '--'],
+  };
+}
+
+export function flutterCommand(executor: FlutterExecutor, command: string | string[]): string {
+  if (typeof command === 'string') {
+    // These call sites use fixed, application-authored Flutter subcommands.
+    if (executor.mode === 'native') return executor.commandPrefix + ' ' + command;
+    return executor.commandPrefix + ' ' + command.split(' ').map(shellQuote).join(' ');
+  }
+
+  // Keep each argument distinct and quote it for both native-shell and PRoot
+  // execution. In particular, generated filesystem paths must never be
+  // concatenated into a shell command as raw user-influenced text.
+  return executor.commandPrefix + ' ' + command.map(shellQuote).join(' ');
+}
+
+export async function executeBuildJob(
+  projectPath: string,
+  strategy: BuildStrategy,
+  appName?: string,
+): Promise<BuildJobResult> {
+  const logs: string[] = [];
+  let syncedAndroidProjectPath: string | undefined;
+
+  if (strategy.strategyName === 'unknown') {
+    return {
+      success: false,
+      logs: ['Error: Unknown build strategy.'],
+      error: 'Invalid strategy'
+    };
+  }
+
+  try {
+    if (!fs.existsSync(projectPath)) {
+      fs.mkdirSync(projectPath, { recursive: true });
+    }
+
+    logs.push(`Starting build execution for strategy: ${strategy.strategyName}`);
+
+    // If Web Wrapper strategy, build web app first then inject Android template
+    if (strategy.strategyName === 'web-wrapper') {
+      logs.push('Building web application before Android wrapper...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested web project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      logs.push('Injecting Android WebView Wrapper Template...');
+      injectAndroidWrapper(
+        projectPath,
+        webBuild.outputDir,
+        appName || 'GeneratedApp',
+      );
+      logs.push('Android WebView template successfully generated.');
+    }
+
+    if (strategy.strategyName === 'capacitor') {
+      logs.push('Building Capacitor web assets before Android sync...');
+
+      const webProjectPath = findWebProjectRoot(projectPath);
+      if (webProjectPath !== projectPath) {
+        logs.push(`Nested Capacitor project detected: ${webProjectPath}`);
+      }
+
+      const webBuild = await buildWebProject(webProjectPath);
+      logs.push(...webBuild.logs);
+
+      if (!webBuild.success || !webBuild.outputDir) {
+        const error = webBuild.error || 'Capacitor web build failed';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      try {
+        const syncResult = await syncCapacitorAndroid(webProjectPath);
+        logs.push(...syncResult.logs);
+        syncedAndroidProjectPath = syncResult.androidProjectPath;
+        logs.push(`Capacitor Android project ready at ${syncedAndroidProjectPath}.`);
+      } catch (syncError: any) {
+        const error = `Capacitor Android sync failed: ${syncError.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const packageJsonPath = path.join(projectPath, 'package.json');
+      let packageJson: Record<string, unknown> = {};
+      try {
+        packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as Record<string, unknown>;
+      } catch (error: any) {
+        const message = `React Native dependency setup failed: ${error.message}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const dependencies = {
+        ...((packageJson.dependencies as Record<string, unknown> | undefined) ?? {}),
+        ...((packageJson.devDependencies as Record<string, unknown> | undefined) ?? {}),
+      };
+      // app.json is also used by plain React Native projects and is not
+      // sufficient evidence that Expo is installed. Only invoke Expo prebuild
+      // when the project explicitly declares the Expo runtime dependency.
+      const usesExpo = typeof dependencies.expo === 'string';
+
+      const installPlan = nodeInstallCommand(projectPath);
+      logs.push(
+        `Installing React Native dependencies from ${installPlan.cwd}: ${installPlan.command}`,
+      );
+      try {
+        const installResult = await execAsync(installPlan.command, {
+          cwd: installPlan.cwd,
+          timeout: BUILD_TIMEOUT_MS,
+          env: process.env,
+        });
+        if (installResult.stdout) logs.push(`[Dependency stdout]: ${installResult.stdout.slice(-4000)}`);
+        if (installResult.stderr) logs.push(`[Dependency stderr]: ${installResult.stderr.slice(-2000)}`);
+      } catch (installError: any) {
+        const message = `React Native dependency installation failed: ${commandErrorText(installError)}`;
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && usesExpo) {
+        logs.push('Expo Android project missing; running local Expo prebuild.');
+        try {
+          const prebuild = await execAsync('npx expo prebuild --platform android --no-install --non-interactive', {
+            cwd: projectPath,
+            timeout: BUILD_TIMEOUT_MS,
+            env: process.env,
+          });
+          if (prebuild.stdout) logs.push(`[Expo prebuild stdout]: ${prebuild.stdout.slice(-4000)}`);
+          if (prebuild.stderr) logs.push(`[Expo prebuild stderr]: ${prebuild.stderr.slice(-2000)}`);
+        } catch (prebuildError: any) {
+          const message = `Expo Android prebuild failed: ${commandErrorText(prebuildError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath) && !usesExpo) {
+        logs.push('Bare React Native Android platform missing; generating it with the version-pinned React Native Community CLI.');
+        try {
+          const generated = await generateReactNativeAndroidScaffold(
+            projectPath,
+            dependencies['react-native'],
+          );
+          logs.push(`Generated Android platform with React Native ${generated.reactNativeVersion} / Community CLI ${generated.cliVersion} at ${generated.androidPath}.`);
+        } catch (scaffoldError: any) {
+          const message = `Bare React Native Android scaffold generation failed: ${commandErrorText(scaffoldError)}`;
+          logs.push(`Error: ${message}`);
+          return { success: false, logs, error: message };
+        }
+      }
+
+      if (!findAndroidProjectRoot(projectPath)) {
+        const message = usesExpo
+          ? 'Expo prebuild completed without producing an Android Gradle project.'
+          : 'Bare React Native scaffold generation completed without producing a usable Android Gradle project.';
+        logs.push(`Error: ${message}`);
+        return { success: false, logs, error: message };
+      }
+
+      const reactNativeAndroidProject = findAndroidProjectRoot(projectPath);
+      if (reactNativeAndroidProject) {
+        ensureReactNativeHermesCommand(projectPath, reactNativeAndroidProject, logs);
+        ensureReactNativeTermuxCmakeTooling(projectPath, reactNativeAndroidProject, logs);
+        const reactNativeMirrorUpdated = ensureMavenCentralMirror(reactNativeAndroidProject);
+        logs.push(`React Native Gradle mirror setup: ${reactNativeMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      }
+      if (reactNativeAndroidProject && !fs.existsSync(path.join(reactNativeAndroidProject, 'gradlew'))) {
+        const reactNativePluginRoot = path.join(projectPath, 'node_modules', '@react-native', 'gradle-plugin');
+        const pluginWrapper = path.join(reactNativePluginRoot, 'gradlew');
+        const pluginWrapperDir = path.join(reactNativePluginRoot, 'gradle');
+        if (fs.existsSync(pluginWrapper) && fs.existsSync(pluginWrapperDir)) {
+          fs.copyFileSync(pluginWrapper, path.join(reactNativeAndroidProject, 'gradlew'));
+          fs.cpSync(pluginWrapperDir, path.join(reactNativeAndroidProject, 'gradle'), { recursive: true, force: true });
+          fs.chmodSync(path.join(reactNativeAndroidProject, 'gradlew'), 0o755);
+          logs.push('Using the React Native Gradle plugin wrapper for a compatible Gradle toolchain.');
+        }
+      }
+      logs.push('React Native project dependencies are ready for the Android Gradle build.');
+    }
+
+    // Flutter projects must be built through the Flutter CLI so Flutter owns
+    // Android project configuration, plugin resolution, and the Gradle invocation.
+    // Do not route Flutter through the generic Gradle strategy.
+    if (strategy.strategyName === 'flutter') {
+      const flutterAndroidPath = path.join(projectPath, 'android');
+
+      let flutterExecutor: FlutterExecutor;
+      try {
+        flutterExecutor = await resolveFlutterExecutor(projectPath);
+      } catch (resolveErr: any) {
+        const error = resolveErr.message || 'Flutter SDK could not be resolved.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      if (flutterExecutor.mode === 'ubuntu-proot') {
+        logs.push('Native Termux Flutter is not runnable; using Ubuntu PRoot Flutter SDK.');
+        logs.push('Flutter PRoot SDK: /opt/flutter/bin/flutter');
+        logs.push('Flutter Android SDK: /opt/android-sdk');
+      } else {
+        logs.push('Using the native Flutter SDK.');
+      }
+
+      try {
+        if (!fs.existsSync(flutterAndroidPath)) {
+          logs.push(
+            'Flutter Android platform missing; generating it with flutter create --platforms=android.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else if (!isFlutterAndroidProjectCompatible(flutterAndroidPath)) {
+          logs.push(
+            'Existing Flutter Android platform is unsupported by the installed Flutter SDK.',
+          );
+          await regenerateFlutterAndroidPlatform(projectPath, logs, flutterExecutor);
+        } else {
+          logs.push('Existing Flutter Android platform is Flutter-compatible.');
+        }
+      } catch (flutterCreateErr: any) {
+        const error = 'Flutter Android platform generation/recovery failed: ' + flutterCreateErr.message;
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+
+      if (!fs.existsSync(path.join(projectPath, 'android', 'app'))) {
+        const error = 'Flutter Android platform is not available after compatibility recovery: android/app is missing.';
+        logs.push('Error: ' + error);
+        return { success: false, logs, error };
+      }
+      const flutterAndroidProjectPath = path.join(projectPath, 'android');
+      const flutterMirrorUpdated = ensureMavenCentralMirror(flutterAndroidProjectPath);
+      logs.push(`Flutter Gradle mirror setup: ${flutterMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+      const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+      const localPropertiesPath = path.join(flutterAndroidProjectPath, 'local.properties');
+
+      if (sdkPath) {
+        fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+        logs.push('Generated local.properties from ANDROID_HOME.');
+      }
+
+      if (ensureAapt2Override(flutterAndroidProjectPath)) {
+        logs.push(
+          `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+        );
+      }
+
+      const flutterEnvironment = getGradleEnvironment(flutterAndroidProjectPath);
+      logs.push(`Flutter Android build environment: JAVA_HOME=${flutterEnvironment.JAVA_HOME || 'default'}`);
+
+      const flutterPubGetCommand = flutterCommand(flutterExecutor, 'pub get');
+      const flutterBuildCommand = flutterCommand(flutterExecutor, 'build apk --debug');
+      logs.push(`Executing Flutter command: ${flutterExecutor.displayCommand} pub get && ${flutterExecutor.displayCommand} build apk --debug`);
+
+      try {
+        const { stdout, stderr } = await execAsync(flutterPubGetCommand + ' && ' + flutterBuildCommand, {
+          cwd: projectPath,
+          timeout: BUILD_TIMEOUT_MS,
+          env: flutterEnvironment,
+        });
+        if (stdout) logs.push(`[Flutter Output]: ${stdout.slice(-4000)}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr.slice(-2000)}`);
+      } catch (flutterErr: any) {
+        const stdout = flutterErr.stdout ? String(flutterErr.stdout).slice(-4000) : '';
+        const stderr = flutterErr.stderr ? String(flutterErr.stderr).slice(-4000) : '';
+        logs.push(`[Flutter Failure]: ${flutterErr.message}`);
+        if (stdout) logs.push(`[Flutter Output]: ${stdout}`);
+        if (stderr) logs.push(`[Flutter Stderr]: ${stderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Flutter APK build failed: ${flutterErr.message}`,
+        };
+      }
+
+      const flutterApks = findApks(path.join(projectPath, 'build', 'app', 'outputs', 'flutter-apk'));
+      if (!flutterApks.length) {
+        const error = 'Flutter completed without errors but no APK was found in build/app/outputs/flutter-apk/.';
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+
+      const apkPath = flutterApks.find(p => p.endsWith('app-debug.apk')) ?? flutterApks.find(p => p.includes('debug')) ?? flutterApks[0];
+
+      let validated: { size: number; sha256: string };
+      try {
+        validated = await assertRealApk(apkPath);
+      } catch (validationErr: any) {
+        logs.push(`Error: ${validationErr.message}`);
+        return { success: false, logs, error: validationErr.message };
+      }
+
+      logs.push(
+        `Build finished. Verified real Flutter APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`,
+      );
+
+      return {
+        success: true,
+        logs,
+        outputPath: apkPath,
+      };
+    }
+    const androidProjectPath =
+      syncedAndroidProjectPath && fs.existsSync(path.join(syncedAndroidProjectPath, 'app'))
+        ? syncedAndroidProjectPath
+        : findAndroidProjectRoot(projectPath);
+    if (!androidProjectPath) {
+      const error =
+        'No Android Gradle project with an app/ module was found.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // A real native Android build requires an app/ module to exist.
+    // If it doesn't, there is nothing to build — fail honestly instead
+    // of pretending a build happened.
+    const appDir = path.join(androidProjectPath, 'app');
+    if (!fs.existsSync(appDir)) {
+      const error = 'No Android app module (app/) found — cannot run a Gradle build.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    const androidMirrorUpdated = ensureMavenCentralMirror(androidProjectPath);
+    logs.push(`Android Gradle mirror setup: ${androidMirrorUpdated ? 'inserted trusted mirror' : 'already present or no repository block changed'}.`);
+
+    const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+    const localPropertiesPath = path.join(
+      androidProjectPath,
+      'local.properties',
+    );
+    if (sdkPath && !fs.existsSync(localPropertiesPath)) {
+      fs.writeFileSync(localPropertiesPath, `sdk.dir=${sdkPath}\n`);
+      logs.push('Generated local.properties from ANDROID_HOME.');
+    }
+
+    if (ensureAapt2Override(androidProjectPath)) {
+      logs.push(
+        `Using AAPT2 override: ${process.env.AAPT2_PATH || '/data/data/com.termux/files/usr/bin/aapt2'}`,
+      );
+    } else {
+      logs.push(
+        'AAPT2 override not applied because the configured AAPT2 binary was not found.',
+      );
+    }
+
+    if (ensureReferencedDebugKeystore(androidProjectPath)) {
+      logs.push(
+        'Referenced debug.keystore was made available at the Gradle project root.',
+      );
+    }
+
+    const gradlewPath = path.join(androidProjectPath, 'gradlew');
+    let gradleCommand = 'gradle';
+
+    if (fs.existsSync(gradlewPath)) {
+      try {
+        fs.chmodSync(gradlewPath, 0o755);
+      } catch {
+        // Non-fatal: chmod can fail on some filesystems; bash below can still
+        // execute a readable wrapper script.
+      }
+      gradleCommand = 'bash ./gradlew';
+      logs.push('Using the project Gradle Wrapper.');
+    } else {
+      // Do not generate a wrapper with a hard-coded version. Android projects
+      // may require a newer Gradle than the builder template, especially when
+      // they use a newer Android Gradle Plugin. The installed Gradle version
+      // is the user's explicit build environment and is used as-is.
+      logs.push(
+        'gradlew not found — using the installed Gradle version without generating a wrapper.',
+      );
+      try {
+        const { stdout } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = stdout
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(`Installed Gradle detected: ${versionLine?.trim() || 'unknown version'}`);
+      } catch (gradleErr: any) {
+        const error = `No project Gradle Wrapper and installed Gradle is unavailable: ${gradleErr.message}`;
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    const command = `${gradleCommand} assembleDebug --no-daemon --stacktrace`;
+    logs.push(`Executing Gradle command: ${command}`);
+    const gradleEnvironment =
+      strategy.strategyName === 'react-native' || gradleCommand === 'bash ./gradlew'
+        ? getGradleEnvironment(androidProjectPath)
+        : process.env;
+    if (gradleEnvironment.JAVA_HOME !== process.env.JAVA_HOME) {
+      logs.push(`Using Gradle Java runtime: ${gradleEnvironment.JAVA_HOME}`);
+    }
+    try {
+      const { stdout, stderr } = await execAsync(command, {
+        cwd: androidProjectPath,
+        timeout: BUILD_TIMEOUT_MS,
+        env: gradleEnvironment,
+      });
+      if (stdout) logs.push(`[Gradle Output]: ${stdout.slice(-2000)}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr.slice(-1000)}`);
+    } catch (cmdErr: any) {
+      const stdout = cmdErr.stdout ? String(cmdErr.stdout).slice(-2000) : '';
+      const stderr = cmdErr.stderr ? String(cmdErr.stderr).slice(-2000) : '';
+      logs.push(`[Gradle Failure]: ${cmdErr.message}`);
+      if (stdout) logs.push(`[Gradle Output]: ${stdout}`);
+      if (stderr) logs.push(`[Gradle Stderr]: ${stderr}`);
+
+      // A project Gradle wrapper may be present but unusable because its
+      // distribution is not cached or cannot be downloaded on Termux.
+      // Preserve wrapper-first behavior, but recover with the installed
+      // Gradle only for an identifiable wrapper bootstrap/network failure.
+      if (
+        !isGradleWrapperBootstrapFailure(cmdErr) &&
+        !isGradleJavaCompatibilityFailure(cmdErr)
+      ) {
+        return {
+          success: false,
+          logs,
+          error: `Gradle build failed: ${cmdErr.message}`,
+        };
+      }
+
+      logs.push(
+        'Gradle Wrapper bootstrap failed; checking the installed Gradle fallback.',
+      );
+
+      try {
+        const { stdout: versionOutput } = await execAsync('gradle --version', {
+          cwd: androidProjectPath,
+          timeout: 30_000,
+          maxBuffer: 256 * 1024,
+        });
+        const versionLine = versionOutput
+          .split(/\r?\n/)
+          .find((line) => line.trim().startsWith('Gradle '));
+        logs.push(
+          `Installed Gradle fallback available: ${versionLine?.trim() || 'unknown version'}`,
+        );
+
+        const fallbackCommand = 'gradle assembleDebug --no-daemon --stacktrace';
+        logs.push(`Executing fallback Gradle command: ${fallbackCommand}`);
+        const fallbackResult = await execAsync(fallbackCommand, {
+          cwd: androidProjectPath,
+          timeout: BUILD_TIMEOUT_MS,
+        });
+        if (fallbackResult.stdout) {
+          logs.push(`[Fallback Gradle Output]: ${String(fallbackResult.stdout).slice(-2000)}`);
+        }
+        if (fallbackResult.stderr) {
+          logs.push(`[Fallback Gradle Stderr]: ${String(fallbackResult.stderr).slice(-1000)}`);
+        }
+        logs.push('Installed Gradle fallback completed successfully.');
+      } catch (fallbackErr: any) {
+        const fallbackStdout = fallbackErr.stdout
+          ? String(fallbackErr.stdout).slice(-2000)
+          : '';
+        const fallbackStderr = fallbackErr.stderr
+          ? String(fallbackErr.stderr).slice(-2000)
+          : '';
+        logs.push(`[Fallback Gradle Failure]: ${fallbackErr.message}`);
+        if (fallbackStdout) logs.push(`[Fallback Gradle Output]: ${fallbackStdout}`);
+        if (fallbackStderr) logs.push(`[Fallback Gradle Stderr]: ${fallbackStderr}`);
+        return {
+          success: false,
+          logs,
+          error: `Gradle wrapper and installed Gradle fallback failed: ${fallbackErr.message}`,
+        };
+      }
+    }
+
+    // Locate the actual APK produced by Gradle. Do not assume a filename —
+    // search the real output tree.
+    const apks = findApks(path.join(androidProjectPath, 'app/build/outputs/apk'));
+    if (!apks.length) {
+      const error = 'Gradle finished without errors but no APK was found in app/build/outputs/apk/. The build did not actually produce an artifact.';
+      logs.push(`Error: ${error}`);
+      return { success: false, logs, error };
+    }
+
+    // Prefer a debug APK if multiple were produced (e.g. flavors).
+    const apkPath = apks.find(p => p.includes('debug')) ?? apks[0];
+
+    let validated: { size: number; sha256: string };
+    try {
+      validated = await assertRealApk(apkPath);
+    } catch (validationErr: any) {
+      logs.push(`Error: ${validationErr.message}`);
+      return { success: false, logs, error: validationErr.message };
+    }
+
+    if (strategy.strategyName === 'react-native') {
+      const propertiesPath = path.join(androidProjectPath, 'gradle.properties');
+      const properties = fs.existsSync(propertiesPath)
+        ? fs.readFileSync(propertiesPath, 'utf8')
+        : '';
+      const hermesEnabled = /^hermesEnabled\s*=\s*true\s*$/im.test(properties);
+
+      try {
+        const nativeLibraries = await validateReactNativeApkNativeRuntime(
+          apkPath,
+          hermesEnabled,
+        );
+        logs.push(
+          `React Native native runtime artifact check passed: ${nativeLibraries.join(', ')} (arm64-v8a).`,
+        );
+      } catch (runtimeArtifactError: any) {
+        const error = runtimeArtifactError.message || String(runtimeArtifactError);
+        logs.push(`Error: ${error}`);
+        return { success: false, logs, error };
+      }
+    }
+
+    logs.push(
+      `Build finished. Verified real APK at ${apkPath} (${validated.size} bytes, SHA-256 ${validated.sha256}).`
+    );
+
+    return {
+      success: true,
+      logs,
+      outputPath: apkPath
+    };
+  } catch (err: any) {
+    logs.push(`Fatal build failure: ${err.message}`);
+    return {
+      success: false,
+      logs,
+      error: err.message
+    };
+  }
+}
+;
+          index += 2;
+        } else {
+          value += content[index];
+          index += 1;
+        }
+      }
+      tokens.push({ kind: 'string', value, start: tokenStart, end: index });
+      continue;
+    }
+
+    // A slashy string is valid where Groovy expects an expression. Do not
+    // mistake division after a value/closing delimiter for a string opener.
+    if (current === '/') {
+      const previous = tokens[tokens.length - 1];
+      const expressionPrefix = !previous ||
+        (previous.kind === 'punctuation' && '=([{,:;!&|?~'.includes(previous.value)) ||
+        (previous.kind === 'identifier' && ['return', 'case', 'throw', 'in', 'instanceof', 'assert', 'yield'].includes(previous.value));
+      if (expressionPrefix) {
+        const tokenStart = index;
+        index += 1;
+        let value = '';
+        while (index < content.length) {
+          if (content[index] === '\\\\' && index + 1 < content.length) {
+            value += content[index + 1];
+            index += 2;
+          } else if (content[index] === '/') {
+            index += 1;
+            break;
+          } else {
+            value += content[index];
+            index += 1;
+          }
+        }
+        tokens.push({ kind: 'string', value, start: tokenStart, end: index });
+        continue;
+      }
+    }
+
     if (current === "'" || current === '"') {
       const tokenStart = index;
       const quote = current;
