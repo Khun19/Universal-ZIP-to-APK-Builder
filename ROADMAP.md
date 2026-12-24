@@ -14,7 +14,8 @@ Build a dependable Universal ZIP-to-APK Builder with **GitHub Actions on Ubuntu 
 
 - **Primary build path:** GitHub Actions Ubuntu runners. Build and test against the exact commit under review, retain workflow logs, validate APK structure, and publish artifact provenance plus SHA-256.
 - **Device acceptance:** when required by a milestone, download the APK from the corresponding workflow run and verify its identity/hash before installing and testing it on a real Android device. CI success is not runtime success.
-- **Secondary recovery path:** local Node.js/Termux execution is optional for targeted diagnosis, development, or recovery. Keep documented minimal restore instructions, but do not make a large phone-side Android SDK a routine prerequisite.
+- **Primary local environment:** Termux is the phone-first local environment under ADR 0001 for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only validation. This does not make Termux the canonical APK build executor.
+- **Exceptional local APK builds:** local builds may be used when a task specifically requires them, but are not the routine acceptance path and must be labelled separately from canonical CI artifacts. Do not make a full phone-side Android SDK a routine prerequisite.
 - **Evidence binding:** CI run, source commit, fixture, APK, checksum, and device result must refer to the same build lineage. An older APK or unrelated fixture cannot prove acceptance of a newer commit.
 
 This changes the execution priority, not milestone numbering, support claims, or runtime acceptance gates.
@@ -23,7 +24,7 @@ The Builder must prefer truthful diagnostics over false success. “Universal”
 
 ## Core Development and Validation Rule
 
-One milestone at a time. GitHub Actions is the default build/test environment; local Termux builds are exceptional and must be explicitly justified.
+One milestone at a time. GitHub Actions on Ubuntu is the canonical and routine APK build/CI environment. Termux is the primary local phone-first environment, but local APK builds are exceptional and must be explicitly justified.
 
 1. Start from the latest validated `main` commit.
 2. Inspect the applicable repository instructions and specifications before modifying code.
@@ -35,7 +36,7 @@ One milestone at a time. GitHub Actions is the default build/test environment; l
 8. Run and inspect the applicable GitHub Actions checks for the exact candidate commit; record the workflow/run IDs and relevant logs.
 9. Verify that the artifact came from that exact commit and fixture; record APK path/name, size, package identity where applicable, SHA-256, and provenance.
 10. For runtime-sensitive criteria, download that exact artifact and install/test it on a real Android device. Do not substitute a prior run's APK.
-11. Use local Termux execution only when the task specifically requires local diagnosis/recovery or the relevant CI path is unavailable; record why it was needed.
+11. Use Termux as the primary local phone-first environment for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only validation. Run a local Termux APK build only when the task specifically requires a local-only build or a check unavailable in CI; record why it was needed and keep its evidence separate from canonical CI.
 12. Record evidence: branch, commit SHA, fixture SHA-256, runner/toolchain, workflow/run ID, result, APK size/SHA-256, device/runtime result, and limitations.
 13. **PASS** only when every mandatory criterion passes and the goal-alignment audit is **ALIGNED**.
 14. **FAIL** stays on the same milestone and requires a root-cause fix and re-test.
@@ -44,13 +45,13 @@ One milestone at a time. GitHub Actions is the default build/test environment; l
 
 ## Canonical Architecture Order
 
-The product architecture has exactly three canonical layers. Build-execution priority is separate from layer naming: GitHub Actions on Ubuntu is the primary executor, while Termux setup is a secondary local recovery/diagnostic path.
+The product architecture has exactly three canonical layers. Build-execution priority is separate from local-environment priority: GitHub Actions on Ubuntu is the canonical APK build/CI executor; Termux is the primary local phone-first environment under ADR 0001 for setup, diagnosis, recovery, and local-only tasks.
 
 1. **Layer 1 — Android Builder UI**
 2. **Layer 2 — Termux Environment Setup**
 3. **Layer 3 — GitHub Builder Code**
 
-Layer 3 is built and validated primarily on GitHub Actions Ubuntu runners. Layer 2 remains available for documented local restore/diagnostics, not as the routine build prerequisite.
+Layer 3 is built and validated primarily on GitHub Actions Ubuntu runners. Layer 2 is the primary local phone-first environment, but a local Android SDK/build is not a routine prerequisite for canonical APK builds.
 
 The three layers are the product architecture. API-server, database, queue, worker, Docker/container, hosted-backend, and Replit-specific infrastructure are **Secondary/Legacy** unless a future ADR explicitly promotes a component.
 
@@ -124,14 +125,16 @@ This historical snapshot records evidence at canonical `main` HEAD `12eca7d7c94f
 | M11 — Diagnostics/reliability/production security | **PARTIAL** | Standards and some quality-gate/security work exist; remaining ZIP resource/memory limits, isolation, concurrency, recovery, and regression gates must be proven. |
 | M12 — Standalone Android Builder / final E2E | **NOT GATE-PASS VERIFIED** | The user-facing flow must be connected to real build state and pass the mandatory Web, Flutter, and Native E2E fixtures on the required target environment. |
 
-### Immediate execution order
+### Historical execution order — 2026-10-15
 
-1. **P0 — M6 exact-main device gate:** verify current main SHA; build a fresh APK from that exact source; record APK SHA-256; install; launch; confirm no AppCompat/ReactHost crash; inspect UI rendering; exercise a meaningful touch interaction; save logs/screenshots and results. If any gate fails, fix M6 only and repeat.
-2. **P1 — M1 archive safety:** review PRs #54 and #51 together for overlap and dependencies; resolve the AdmZip memory-bound limitation or explicitly keep the security gate blocked; run adversarial limit-boundary tests on the exact candidate commit.
-3. **P1 — M2/M3/M4/M5 evidence reconciliation:** use focused main-based acceptance PRs/workflows; verify each required fixture, APK provenance/hash, and device gate independently. Do not treat the newest CI run as evidence for a different SHA.
-4. **P2 — repository CI/provenance:** review PR #56 and #55 against current main and existing workflows; merge only after exact-head checks and artifact provenance review.
-5. **P3 — UI/productization:** connect the Android Builder UI to real pipeline state, hide developer logs by default, expose actionable failure reasons, and ensure demo/mock states cannot masquerade as real builds.
-6. **Hold M7–M12 expansion** until the earlier required gates and compatibility decisions are recorded.
+The following list is retained only as a record of priorities from the historical snapshot above. Its PR numbers, baselines, and blockers may be stale; do not execute it as current instructions. Before selecting current work, refresh the live execution index in [Issue #129](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/issues/129) against current `main`, active PRs, exact-head CI, and APK/device evidence. If Issue #129 has not been refreshed, update its dated evidence first.
+
+1. **Historical P0 — M6 exact-main device gate:** verify current main SHA; build a fresh APK from that exact source; record APK SHA-256; install; launch; confirm no AppCompat/ReactHost crash; inspect UI rendering; exercise a meaningful touch interaction; save logs/screenshots and results. If any gate fails, fix M6 only and repeat.
+2. **Historical P1 — M1 archive safety:** review PRs #54 and #51 together for overlap and dependencies; resolve the AdmZip memory-bound limitation or explicitly keep the security gate blocked; run adversarial limit-boundary tests on the exact candidate commit.
+3. **Historical P1 — M2/M3/M4/M5 evidence reconciliation:** use focused main-based acceptance PRs/workflows; verify each required fixture, APK provenance/hash, and device gate independently. Do not treat the newest CI run as evidence for a different SHA.
+4. **Historical P2 — repository CI/provenance:** review PR #56 and #55 against current main and existing workflows; merge only after exact-head checks and artifact provenance review.
+5. **Historical P3 — UI/productization:** connect the Android Builder UI to real pipeline state, hide developer logs by default, expose actionable failure reasons, and ensure demo/mock states cannot masquerade as real builds.
+6. **Historical hold — M7–M12 expansion** until the earlier required gates and compatibility decisions are recorded.
 
 This status table is a snapshot, not a second roadmap. `ROADMAP.md` remains the only milestone scope source of truth; this table must be updated when new evidence changes a state.
 

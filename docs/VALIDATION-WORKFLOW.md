@@ -8,7 +8,7 @@ This document defines the project-wide verification loop for the Universal ZIP-t
 
 Repository documentation is part of the development contract. When guidance conflicts, use the current explicit project requirements and the most specific applicable repository rule, and document unresolved conflicts rather than silently choosing a legacy path.
 
-GitHub is the source of truth for source, tests, workflow definitions, CI runs, artifacts, and recorded engineering decisions. GitHub Actions on Ubuntu is the primary build/test environment. Termux is an optional local recovery/diagnostic path, not a routine build prerequisite. Real Android behavior is verified separately from CI.
+GitHub is the source of truth for source, tests, workflow definitions, CI runs, artifacts, and recorded engineering decisions. GitHub Actions on Ubuntu is the canonical and routine APK build/CI environment. Termux is the primary local phone-first environment under ADR 0001 for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only tasks; it is not the canonical APK build executor or a routine APK build prerequisite. Real Android behavior is verified separately from CI.
 
 ## Milestone Rule
 
@@ -24,7 +24,7 @@ Work is gated one milestone at a time:
 8. Confirm artifact provenance ties the APK to that exact commit, workflow run, and fixture; record its SHA-256.
 9. Merge only the milestone currently under validation after required review and checks pass.
 10. When runtime behavior matters, download the artifact from the recorded run, verify its hash/provenance, then install and verify it on a real Android device.
-11. Run local Termux builds/tests only when explicitly required for recovery, diagnosis, or a check unavailable in CI; record why.
+11. Use Termux as the primary local phone-first environment for local setup, source inspection, development, diagnosis, and recovery. Run a local Termux APK build only when explicitly required for a local-only task or a check unavailable in CI; record why and label its evidence separately from canonical CI.
 12. Record evidence in the test matrix or an associated test record.
 13. A milestone is complete only when its applicable acceptance criteria have evidence **and the goal-alignment audit is ALIGNED**.
 14. Stop at the gate and do not start the next milestone until the current milestone is explicitly accepted.
@@ -63,11 +63,11 @@ The project should distinguish these states:
 - `BLOCKED` — a required environment or device is unavailable.
 - `NOT RUN` — verification has not been executed.
 
-## Optional Termux / local recovery procedure
+## Primary local Termux environment and exceptional local builds
 
-Do not install or retain a full Android SDK on the phone just to perform routine APK builds. Use GitHub Actions for the normal build path. Enter the local path only when diagnosing a CI gap, developing a local-only change, or restoring the environment for an explicitly approved task.
+Termux is the primary local phone-first environment under ADR 0001. Use it for source inspection, local development, environment setup, diagnosis, recovery, and local-only tasks. Do not install or retain a full Android SDK on the phone just to perform routine APK builds: GitHub Actions on Ubuntu remains the canonical build path. Restore Android SDK/build tools only when a specific local task genuinely requires them.
 
-When local execution is required, first inspect available scripts and current setup instructions. Install only the required Node.js/package-manager dependencies; restore Android SDK/build tools and framework toolchains only for the specific local test. Detect tool paths rather than hard-coding them.
+When local Android build execution is required, first inspect available scripts and current setup instructions. Install only the required Node.js/package-manager dependencies; restore Android SDK/build tools and framework toolchains only for the specific local test. Detect tool paths rather than hard-coding them.
 
 Example repository checks when dependencies are already available:
 

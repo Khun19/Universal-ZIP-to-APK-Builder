@@ -12,7 +12,7 @@ The product has exactly three canonical development layers:
 2. **Layer 2 — Termux Environment Setup**
 3. **Layer 3 — GitHub Builder Code**
 
-These layers define the product architecture, not the execution priority. GitHub Actions on Ubuntu is the primary build executor. Layer 2 supports optional local recovery/diagnostics and must not make a large phone-side SDK a routine prerequisite. Do not expand the layers by treating legacy server, database, queue, worker, Docker/container, hosted-backend, or Replit infrastructure as additional product layers.
+These layers define the product architecture, not execution priority. GitHub Actions on Ubuntu is the canonical APK build/CI executor. Termux is the primary local phone-first environment under ADR 0001 for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only tasks. A primary local environment does not imply that Termux is the canonical APK build executor or a routine build prerequisite. Do not expand the layers by treating legacy server, database, queue, worker, Docker/container, hosted-backend, or Replit infrastructure as additional product layers.
 
 ### Secondary / Legacy boundary
 
@@ -55,7 +55,7 @@ Frameworks with an established official/native Android build flow use an **Offic
 
 `Official Framework Flow → GitHub Actions Ubuntu Environment → Real Native Build → Validated APK + SHA-256 → Artifact Delivery → Install/Launch → Runtime Validation`
 
-The primary adapter target is a reproducible Ubuntu GitHub Actions runner with explicit toolchain versions. A secondary local/Termux path may be documented for exceptional recovery or diagnosis, but it must preserve the framework's native build semantics and must not become the default build requirement. Never use a mock compiler, fake APK, unrelated wrapper, or silent fallback.
+The canonical adapter target is a reproducible Ubuntu GitHub Actions runner with explicit toolchain versions. Termux remains the primary local phone-first environment, but local framework builds are exceptional and must preserve native build semantics; they do not replace canonical CI artifacts. Never use a mock compiler, fake APK, unrelated wrapper, or silent fallback.
 
 Initial priority:
 
@@ -75,7 +75,7 @@ A framework is not considered supported merely because a detector recognizes it.
 
 ### Layer 2 — Termux Environment Setup
 
-Termux setup and diagnostic tooling prepares/detects a phone-local environment only when a specific local task requires it. Keep a minimal restore procedure for exceptional diagnosis/recovery; routine APK builds use GitHub Actions Ubuntu and should not require a full local Android SDK.
+Termux setup and diagnostic tooling prepares/detects the primary phone-local environment for source inspection, local development, diagnosis, recovery, and explicitly required local-only tasks. Routine canonical APK builds use GitHub Actions Ubuntu and should not require a full local Android SDK. Any local APK build must be labelled and evidenced separately.
 
 ### Layer 3 — GitHub Builder Code
 
@@ -182,10 +182,10 @@ Do not hard-code SDK, Java, Node, package-manager, NDK, or build-tool paths.
 
 Environment detection reports tool availability and versions.
 
-The orchestration model separates build logic from environment-specific setup. Execution priority is:
+The orchestration model separates local-environment priority from canonical build-execution priority:
 
-1. **Primary:** GitHub Actions on Ubuntu, tied to the exact source commit and workflow run.
-2. **Secondary:** Termux/local Android phone for explicitly required recovery, diagnosis, or local-only checks.
+1. **Canonical APK build/CI executor:** GitHub Actions on Ubuntu, tied to the exact source commit and workflow run.
+2. **Primary local phone-first environment:** Termux, for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only checks.
 3. **Legacy/exceptional:** other environments only when a documented requirement and ADR justify them.
 
 Environment-specific adaptations belong at the environment boundary. CI artifact, local build, and real-device runtime evidence must remain distinct.
@@ -297,7 +297,7 @@ Avoid:
 - `/ROADMAP.md` — milestone scope and gates.
 - `docs/ARCHITECTURE.md` — this architecture.
 - `docs/TEST-MATRIX.md` — test/evidence requirements.
-- `docs/VALIDATION-WORKFLOW.md` — GitHub Actions-first build, artifact provenance, optional Termux recovery, and real-device validation procedure.
+- `docs/VALIDATION-WORKFLOW.md` — canonical Ubuntu build, primary local Termux environment, artifact provenance, and real-device validation procedure.
 - `docs/ADR/` — long-term architectural decisions.
 
 Do not create a second roadmap or a second architecture document with competing rules.
