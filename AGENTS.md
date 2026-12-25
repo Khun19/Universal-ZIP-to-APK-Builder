@@ -53,7 +53,7 @@ Keep these scopes distinct: GitHub Actions on Ubuntu is the canonical build/CI e
 
 ### Secondary/Legacy infrastructure
 
-API-server, database, queue, worker, Docker/container, hosted backend, and Replit-specific infrastructure are Secondary/Legacy components. They are not additional canonical product layers. Do not introduce or promote them into the primary architecture without an approved ADR.
+Legacy API-server, database, queue, worker, Docker/container, and Replit-specific infrastructure remain Secondary/Legacy unless explicitly approved. Cloudflare R2 artifact storage and Cloudflare Workers secure orchestration are approved service directions within Layer 3; they do not add a fourth product layer or replace GitHub Actions on Ubuntu as the canonical build executor. D1, Queues, FCM, Sentry, and other optional integrations remain non-mandatory until a concrete requirement and ADR justify them. Do not embed GitHub, R2, or signing credentials in the Android client.
 
 ## 4. Official Framework Build Requirements
 

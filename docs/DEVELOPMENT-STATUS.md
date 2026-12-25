@@ -8,6 +8,8 @@
 
 This is a dated evidence index, not a roadmap and not a declaration of production readiness. Re-check exact-head workflows and artifacts before reusing this snapshot.
 
+**Evidence scope note:** the automated code-validation results below belong to parent candidate `fe55e485a76d7db704bfac3c448e5b9be2619d65`. Documentation-only follow-on commit `3890442a3be3e5c4403f1264bb2d94076173e139` changed the PR head; all required checks must be re-evaluated on that exact head. Parent-commit PASS results do not automatically transfer to a later commit.
+
 ## Current M1 candidate
 
 | Area | Status | Evidence / limitation |
@@ -45,6 +47,7 @@ The README and architecture document describe the intended product and service b
 3. Architecture did not record the approved Cloudflare R2 artifact-storage and Workers orchestration direction. Added these within Layer 3 without creating another product layer or changing GitHub Actions as the build executor.
 4. Project-management evidence previously presented PR #144 and an older CI SHA as current. Replaced its active acceptance table with dated PR #151 evidence and explicit pending items.
 5. Historical snapshots in `ROADMAP.md` remain historical; they must not be reused as current milestone evidence.
+6. The generic hosted-backend wording in `AGENTS.md` and `ROADMAP.md` did not distinguish the approved Cloudflare R2/Workers service direction. Both are now explicitly scoped within Layer 3; optional Cloudflare services remain non-mandatory.
 
 ## Evidence rules
 

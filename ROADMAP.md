@@ -53,7 +53,13 @@ The product architecture has exactly three canonical layers. Build-execution pri
 
 Layer 3 is built and validated primarily on GitHub Actions Ubuntu runners. Layer 2 is the primary local phone-first environment, but a local Android SDK/build is not a routine prerequisite for canonical APK builds.
 
-The three layers are the product architecture. API-server, database, queue, worker, Docker/container, hosted-backend, and Replit-specific infrastructure are **Secondary/Legacy** unless a future ADR explicitly promotes a component.
+The three layers are the product architecture. Legacy API-server, database, queue, worker, Docker/container, and Replit-specific infrastructure remain Secondary/Legacy unless explicitly approved. The approved service boundary within Layer 3 is:
+- **Cloudflare R2:** artifact object storage and distribution only; it is not a build executor.
+- **Cloudflare Workers:** secure server-side orchestration/API direction for admission, authorization, quotas, job coordination, and GitHub Actions dispatch; Workers must not execute untrusted build commands directly.
+- **Secrets:** GitHub tokens, R2 credentials, and signing keys remain server-side and must never be embedded in the Android APK.
+- **Optional, not default dependencies:** D1, Queues, FCM, Sentry, and backup providers require a concrete requirement and explicit design review before adoption.
+
+These services do not add a fourth product layer and do not replace GitHub Actions on Ubuntu as the canonical APK build executor.
 
 Inside Layer 3, every supported strategy follows the same build contract:
 

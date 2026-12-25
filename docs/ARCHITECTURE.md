@@ -14,7 +14,7 @@ The product has exactly three canonical development layers:
 2. **Layer 2 — Termux Environment Setup**
 3. **Layer 3 — GitHub Builder Code**
 
-These layers define the product architecture, not execution priority. GitHub Actions on Ubuntu is the canonical APK build/CI executor. Termux is the primary local phone-first environment under ADR 0001 for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only tasks. A primary local environment does not imply that Termux is the canonical APK build executor or a routine build prerequisite. Do not expand the layers by treating legacy server, database, queue, worker, Docker/container, hosted-backend, or Replit infrastructure as additional product layers.
+These layers define the product architecture, not execution priority. GitHub Actions on Ubuntu is the canonical APK build/CI executor. Termux is the primary local phone-first environment under ADR 0001 for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only tasks. A primary local environment does not imply that Termux is the canonical APK build executor or a routine build prerequisite. Do not expand the layers by treating legacy API-server, database, queue, worker, Docker/container, or Replit infrastructure as additional product layers.
 
 ### Secondary / Legacy boundary
 
