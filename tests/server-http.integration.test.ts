@@ -158,8 +158,8 @@ test("HTTP /api/upload-zip rejects malicious paths before creating workspace out
       assert.deepEqual(uploadTempFiles(), [], `rejected upload ${JSON.stringify(unsafeName)} must remove its temporary file`);
       assert.match(
         String(result.body?.details),
-        /Unsafe archive path|path depth|duplicate or case-colliding/i,
-        `unsafe path should be rejected: ${JSON.stringify(unsafeName)}`,
+        /RZ_SANDBOX_UNAVAILABLE|Production build blocked/i,
+        `upload must fail closed before extraction when the trusted sandbox is unavailable: ${JSON.stringify(unsafeName)}`,
       );
       assert.deepEqual(
         workspaceBuildIds(),

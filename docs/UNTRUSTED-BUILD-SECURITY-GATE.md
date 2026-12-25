@@ -15,8 +15,7 @@ The supervisor must independently prove all of these controls:
 - Complete process-tree termination and verified cleanup.
 - Host filesystem and credential isolation.
 
-The admission gate has no environment-variable override and never falls back to
-direct host execution. Missing helpers, unsafe ownership/permissions, malformed
+The admission gate applies to the external HTTP ZIP-upload endpoint before archive extraction. Trusted repository CLI fixtures and internal generated-template builds are not classified as anonymous ZIP uploads. The gate has no environment-variable override and never falls back to direct host execution for the external upload endpoint. Missing helpers, unsafe ownership/permissions, malformed
 self-test output, missing controls, or failed self-tests reject the upload.
 
 This milestone adds the protective admission gate only. It does **not** claim

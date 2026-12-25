@@ -15,14 +15,18 @@ test('production upload admission fails closed without a trusted supervisor', as
   );
 });
 
-test('both production upload entrypoints verify sandbox before project build execution', () => {
-  const core = fs.readFileSync(path.resolve('lib/server.ts'), 'utf8');
+test('the external HTTP ZIP upload route verifies sandbox before archive extraction and build execution', () => {
   const http = fs.readFileSync(path.resolve('lib/server-http.ts'), 'utf8');
-  assert.ok(core.indexOf('await assertProductionSandboxAvailable();') >= 0);
-  assert.ok(core.indexOf('await assertProductionSandboxAvailable();') < core.indexOf('await executeBuildJob('));
-  assert.ok(http.indexOf('await assertProductionSandboxAvailable();') >= 0);
-  assert.ok(http.indexOf('await assertProductionSandboxAvailable();') < http.indexOf('safeExtract('));
-  assert.ok(http.indexOf('await assertProductionSandboxAvailable();') < http.indexOf('await executeBuildJob('));
+  const admission = http.indexOf('await assertProductionSandboxAvailable();');
+  assert.ok(admission >= 0);
+  assert.ok(admission < http.indexOf('safeExtract('));
+  assert.ok(admission < http.indexOf('await executeBuildJob('));
+});
+
+test('trusted internal controller and CLI path is not incorrectly gated as an external ZIP upload', () => {
+  const core = fs.readFileSync(path.resolve('lib/server.ts'), 'utf8');
+  assert.doesNotMatch(core, /assertProductionSandboxAvailable/);
+  assert.match(core, /await executeBuildJob\(/);
 });
 
 test('sandbox supervisor path and mandatory control list cannot be overridden by environment', () => {
