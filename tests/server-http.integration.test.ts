@@ -85,7 +85,7 @@ function uploadTempFiles(): string[] {
     : [];
 }
 
-test("HTTP /api/upload-zip accepts a safe ZIP through analysis and cleans failed builds", {
+test("HTTP /api/upload-zip blocks safe ZIPs before extraction when the sandbox supervisor is unavailable", {
   skip: !enabled,
   timeout: 150_000,
 }, async () => {
@@ -110,18 +110,24 @@ test("HTTP /api/upload-zip accepts a safe ZIP through analysis and cleans failed
       devDependencies: { vite: "^7.3.2" },
     })));
     zip.addFile("index.html", Buffer.from("<!doctype html><html><body><h1>HTTP fixture</h1></body></html>"));
-    zip.addFile("vite.config.ts", Buffer.from("export default {};\n"));
+    zip.addFile("vite.config.ts", Buffer.from("export default {};\\n"));
     const result = await uploadZip(baseUrl, zip, "safe-vite-fixture.zip");
-    assert.deepEqual(uploadTempFiles(), [], "successful upload analysis must remove its temporary upload file");
-    assert.ok(
-      result.status === 200 ||
-      (result.status === 500 && result.body?.error === "APK Build Failed"),
-      `safe ZIP should pass extraction and project analysis before the build stage; status=${result.status}, body=${JSON.stringify(result.body)}, server logs=${logs}`,
+    assert.equal(
+      result.status,
+      500,
+      `safe ZIP upload must fail closed while the trusted sandbox is unavailable; body=${JSON.stringify(result.body)}, logs=${logs}`,
     );
-    if (result.status === 500) {
-      assert.ok(Array.isArray(result.body.logs));
-      assert.deepEqual(workspaceBuildIds(), before, "failed safe ZIP build must not leave partial workspace output");
-    }
+    assert.match(
+      String(result.body?.details),
+      /RZ_SANDBOX_UNAVAILABLE|Production build blocked/i,
+      "safe ZIP must be rejected by the sandbox admission gate before extraction",
+    );
+    assert.deepEqual(uploadTempFiles(), [], "rejected upload must remove its temporary upload file");
+    assert.deepEqual(
+      workspaceBuildIds(),
+      before,
+      "rejected safe ZIP must not create a build workspace or partial output",
+    );
   } finally {
     await stopServer(server);
   }
