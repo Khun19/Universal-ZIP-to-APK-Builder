@@ -118,8 +118,8 @@ test("HTTP /api/upload-zip blocks safe ZIPs before extraction when the sandbox s
       `safe ZIP upload must fail closed while the trusted sandbox is unavailable; body=${JSON.stringify(result.body)}, logs=${logs}`,
     );
     assert.match(
-      String(result.body?.details),
-      /RZ_SANDBOX_UNAVAILABLE|Production build blocked/i,
+      result.body?.code,
+      'RZ_SANDBOX_UNAVAILABLE',
       "safe ZIP must be rejected by the sandbox admission gate before extraction",
     );
     assert.deepEqual(uploadTempFiles(), [], "rejected upload must remove its temporary upload file");
@@ -163,8 +163,8 @@ test("HTTP /api/upload-zip rejects malicious paths before creating workspace out
       assert.equal(result.status, 500, `${unsafeName}: ${JSON.stringify(result.body)}; logs=${logs}`);
       assert.deepEqual(uploadTempFiles(), [], `rejected upload ${JSON.stringify(unsafeName)} must remove its temporary file`);
       assert.match(
-        String(result.body?.details),
-        /RZ_SANDBOX_UNAVAILABLE|Production build blocked/i,
+        result.body?.code,
+        'RZ_SANDBOX_UNAVAILABLE',
         `upload must fail closed before extraction when the trusted sandbox is unavailable: ${JSON.stringify(unsafeName)}`,
       );
       assert.deepEqual(
