@@ -61,6 +61,42 @@ class ImmutableBuildEventsMigrationTests(unittest.TestCase):
             db.execute("DELETE FROM build_events WHERE id = 1")
         db.rollback()
 
+        # D1/SQLite default semantics: REPLACE's implicit delete does not fire
+        # DELETE triggers when recursive_triggers is OFF. The INSERT guard must
+        # reject the duplicate primary key before conflict replacement occurs.
+        db.execute("PRAGMA recursive_triggers = OFF")
+        original = db.execute(
+            "SELECT id, build_id, event_type, to_status FROM build_events WHERE id = 1"
+        ).fetchone()
+
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "build_events_are_immutable"):
+            db.execute(
+                "INSERT OR REPLACE INTO build_events "
+                "(id, build_id, event_type, to_status) "
+                "VALUES (1, 'build-1', 'replaced', 'FAILED')"
+            )
+        db.rollback()
+        self.assertEqual(
+            db.execute(
+                "SELECT id, build_id, event_type, to_status FROM build_events WHERE id = 1"
+            ).fetchone(),
+            original,
+        )
+
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "build_events_are_immutable"):
+            db.execute(
+                "REPLACE INTO build_events "
+                "(id, build_id, event_type, to_status) "
+                "VALUES (1, 'build-1', 'replaced-again', 'FAILED')"
+            )
+        db.rollback()
+        self.assertEqual(
+            db.execute(
+                "SELECT id, build_id, event_type, to_status FROM build_events WHERE id = 1"
+            ).fetchone(),
+            original,
+        )
+
         with self.assertRaises(sqlite3.IntegrityError):
             db.execute("DELETE FROM build_jobs WHERE id = 'build-1'")
         db.rollback()
