@@ -1,20 +1,31 @@
-# Universal Framework-Aware ZIP-to-APK Builder
+# RZ Builder — Universal ZIP-to-APK Android App
 
 <div align="center">
 
 <img src="docs/images/rz-builder-logo.svg" alt="RZ Builder — Secure. Build. Verify." width="720" />
 
-**Developer-focused build orchestrator for turning supported project ZIPs into Android APKs**
+**A standalone Android app for turning supported project ZIPs into real, verified APKs**
 
 </div>
 
-Universal ZIP-to-APK Builder is a framework-aware, developer-focused build orchestrator for turning supported project ZIPs into real Android APKs. GitHub Actions on Ubuntu runners is the canonical and routine APK build/CI executor. Termux is the primary local phone-first environment for setup, source inspection, diagnosis, recovery, and explicitly required local-only tasks; it is not a prerequisite for routine canonical APK builds. Phone-side installation and runtime checks remain separate acceptance steps when applicable.
+RZ Builder is being developed as a phone-friendly Android application for people who want to import a supported project ZIP, inspect its compatibility, request a real Android build, and download or install the resulting APK. The intended user flow does not require end users to install Termux, Root, an Android SDK, or use a command line.
+
+The product is not a promise that every arbitrary ZIP can become a working app. Only project types with a real build strategy and evidence-backed acceptance may be described as supported. The repository currently contains the builder implementation, automated workflows, and a UI source/prototype; the standalone product is **not yet declared production-accepted**.
+
+## Product and execution boundaries
+
+- **End-user product:** standalone Android Builder app; internal storage is the default workspace and Android's system file picker (SAF) is used for user-selected files. SD card access is optional, not required.
+- **Canonical build executor:** GitHub Actions on Ubuntu. It performs reproducible builds against an exact source commit.
+- **Artifact storage and delivery:** Cloudflare R2 is the approved object-storage direction for build artifacts. R2 stores and distributes artifacts; it does not execute builds.
+- **Secure orchestration:** Cloudflare Workers may provide a server-side API/control plane for validation, authorization, quotas, and GitHub Actions dispatch. Credentials must remain server-side and must never be embedded in the Android APK.
+- **Primary local engineering environment:** Termux is used for setup, source inspection, development, diagnosis, recovery, and explicitly required local-only checks. It is not a routine end-user requirement or the canonical APK build executor.
+- **Acceptance:** CI/build evidence, APK integrity/provenance, and real-device installation/runtime evidence are separate gates.
 
 ## Project boundaries
 
-**For:** Developers building real Android APKs from supported, framework-aware project ZIPs. GitHub Actions on Ubuntu is the canonical APK build path; artifact checks and device/runtime validation remain necessary when required by the milestone. Termux is the primary local phone-first environment, while local APK builds are optional and exceptional.
+**For:** Android users who want a simple ZIP-import → real build → verified APK → download/install experience, and contributors maintaining the underlying framework-aware build system.
 
-**Not:** A no-code consumer app creator, fake APK generator, or magic converter that makes arbitrary ZIPs into working apps; nor a default full Android SDK-on-phone build system. Detecting a framework alone does not establish support.
+**Not:** a fake APK generator, an arbitrary-ZIP-to-working-app guarantee, a requirement to run a full Android SDK on the phone, or a client app that contains GitHub/R2 secrets.
 
 ![Builder](https://img.shields.io/badge/Builder-Framework--Aware-111827)
 ![Build Path](https://img.shields.io/badge/Canonical-GitHub%20Actions%20on%20Ubuntu-1f6feb)
