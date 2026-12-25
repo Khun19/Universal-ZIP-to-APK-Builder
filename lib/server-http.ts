@@ -173,6 +173,8 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 
       const buildId = `zip-build-${randomUUID()}`;
       const workspaceDir = path.join(process.cwd(), '.workspace', buildId);
+      let responseStatus = 500;
+      let responseBody: Record<string, unknown> = { error: 'Server Error' };
       try {
         // Reject production uploads before extracting or executing untrusted archive content.
         await assertProductionSandboxAvailable();
@@ -205,30 +207,43 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
         );
 
         if (result.success) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
+          responseStatus = 200;
+          responseBody = {
             message: 'APK Build Successful',
-            buildId: buildId,
-            apkPath: result.outputPath
-          }));
+            buildId,
+            apkPath: result.outputPath,
+          };
         } else {
           fs.rmSync(workspaceDir, { recursive: true, force: true });
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'APK Build Failed', logs: result.logs }));
+          responseStatus = 500;
+          responseBody = { error: 'APK Build Failed', logs: result.logs };
         }
       } catch (error: any) {
         fs.rmSync(workspaceDir, { recursive: true, force: true });
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Server Error', details: error.message }));
+        responseStatus = 500;
+        responseBody = { error: 'Server Error', details: error?.message || String(error) };
       } finally {
         const uploadTempPath = path.resolve(
           uploadTempDir,
           path.basename(uploadedFile.filepath),
         );
         if (path.dirname(uploadTempPath) === uploadTempDir) {
-          fs.rmSync(uploadTempPath, { force: true });
+          try {
+            fs.rmSync(uploadTempPath, { force: true });
+          } catch (cleanupError: any) {
+            // Do not report success or a completed rejection until upload cleanup has finished.
+            responseStatus = 500;
+            responseBody = {
+              error: 'Upload Cleanup Failed',
+              details: cleanupError?.message || String(cleanupError),
+            };
+          }
         }
       }
+
+      // Send the response only after the uploaded ZIP has been removed.
+      res.writeHead(responseStatus, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(responseBody));
     });
   } else {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
