@@ -79,10 +79,26 @@ BEGIN
   SELECT RAISE(ABORT, 'build_events_are_immutable');
 END;
 
--- Reject duplicate event IDs before conflict handling can replace an existing row.
-CREATE TRIGGER IF NOT EXISTS trg_build_events_no_duplicate_id
-BEFORE INSERT ON build_events
-WHEN EXISTS (SELECT 1 FROM build_events WHERE id = NEW.id)
+-- A child-row lock prevents REPLACE from deleting an existing audit event.
+-- Unlike a BEFORE INSERT rowid check, this also permits automatic IDs and ID -1.
+CREATE TABLE IF NOT EXISTS build_event_id_locks (
+  event_id INTEGER PRIMARY KEY REFERENCES build_events(id) ON DELETE RESTRICT
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_build_events_lock_id
+AFTER INSERT ON build_events
 BEGIN
-  SELECT RAISE(ABORT, 'build_events_are_immutable');
+  INSERT INTO build_event_id_locks(event_id) VALUES (NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_build_event_id_locks_no_update
+BEFORE UPDATE ON build_event_id_locks
+BEGIN
+  SELECT RAISE(ABORT, 'build_event_id_locks_are_immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_build_event_id_locks_no_delete
+BEFORE DELETE ON build_event_id_locks
+BEGIN
+  SELECT RAISE(ABORT, 'build_event_id_locks_are_immutable');
 END;
