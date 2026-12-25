@@ -1,6 +1,7 @@
 import { analyzeProjectFiles, validateZipEntry } from './analyzer.ts';
 import { determineBuildStrategy } from './strategy.ts';
 import { executeBuildJob } from './worker.ts';
+import { assertProductionSandboxAvailable } from './sandbox-adapter.ts';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -67,6 +68,9 @@ async function handleBuildRequest(payload: BuildRequestPayload): Promise<BuildRe
 
   // 3. Strategy Determination
   const strategy = determineBuildStrategy(analysis);
+
+  // Fail closed until a trusted supervisor proves every isolation control.
+  await assertProductionSandboxAvailable();
 
   // 4. Build Worker Execution
   const jobResult = await executeBuildJob(

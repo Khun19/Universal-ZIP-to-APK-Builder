@@ -3,6 +3,7 @@ import formidable from 'formidable';
 import * as path from 'path';
 import * as fs from 'fs';
 import { executeBuildJob } from './worker.ts';
+import { assertProductionSandboxAvailable } from './sandbox-adapter.ts';
 import {
   analyzeProjectFiles,
 } from './analyzer.ts';
@@ -173,6 +174,8 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       const buildId = `zip-build-${randomUUID()}`;
       const workspaceDir = path.join(process.cwd(), '.workspace', buildId);
       try {
+        // Reject production uploads before extracting or executing untrusted archive content.
+        await assertProductionSandboxAvailable();
         console.log(`\n📦 [${buildId}] Extracting...`);
         const filePaths = await (await import('./security/src/index.ts')).safeExtract(uploadedFile.filepath, workspaceDir);
         // Read only the root manifest through a fixed, workspace-owned path.
