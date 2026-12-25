@@ -36,3 +36,11 @@ BEFORE DELETE ON build_events
 BEGIN
   SELECT RAISE(ABORT, 'build_events_are_immutable');
 END;
+
+-- Reject duplicate event IDs before conflict handling can replace an existing row.
+CREATE TRIGGER trg_build_events_no_duplicate_id
+BEFORE INSERT ON build_events
+WHEN EXISTS (SELECT 1 FROM build_events WHERE id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'build_events_are_immutable');
+END;
