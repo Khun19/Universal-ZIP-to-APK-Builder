@@ -221,7 +221,10 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       } catch (error: any) {
         fs.rmSync(workspaceDir, { recursive: true, force: true });
         responseStatus = 500;
-        responseBody = { error: 'Server Error', details: error?.message || String(error) };
+        const errorCode = (error as { code?: unknown })?.code;
+        responseBody = errorCode === 'RZ_SANDBOX_UNAVAILABLE'
+          ? { error: 'Production build blocked', code: 'RZ_SANDBOX_UNAVAILABLE' }
+          : { error: 'Server Error', code: 'BUILD_REQUEST_FAILED' };
       } finally {
         const uploadTempPath = path.resolve(
           uploadTempDir,
@@ -235,7 +238,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
             responseStatus = 500;
             responseBody = {
               error: 'Upload Cleanup Failed',
-              details: cleanupError?.message || String(cleanupError),
+              code: 'UPLOAD_CLEANUP_FAILED',
             };
           }
         }
