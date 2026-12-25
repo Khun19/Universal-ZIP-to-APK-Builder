@@ -34,4 +34,4 @@ jobs:
       - name: Run Worker tests
         run: node --test cloudflare/worker/tests/index.test.js
       - name: Run D1 migration tests
-        run: python3 -m unittest cloudflare/worker/tests/test_migrations.py -v
+        run: python3 cloudflare/worker/tests/test_migrations.py
