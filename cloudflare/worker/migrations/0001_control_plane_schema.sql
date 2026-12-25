@@ -43,7 +43,7 @@ CREATE INDEX IF NOT EXISTS idx_build_jobs_status_created
 
 CREATE TABLE IF NOT EXISTS build_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  build_id TEXT NOT NULL REFERENCES build_jobs(id) ON DELETE CASCADE,
+  build_id TEXT NOT NULL REFERENCES build_jobs(id) ON DELETE RESTRICT,
   event_type TEXT NOT NULL,
   from_status TEXT,
   to_status TEXT,
@@ -65,3 +65,16 @@ CREATE TABLE IF NOT EXISTS github_dispatches (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+-- Build events are append-only for ordinary application/runtime DML.
+CREATE TRIGGER IF NOT EXISTS trg_build_events_no_update
+BEFORE UPDATE ON build_events
+BEGIN
+  SELECT RAISE(ABORT, 'build_events_are_immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_build_events_no_delete
+BEFORE DELETE ON build_events
+BEGIN
+  SELECT RAISE(ABORT, 'build_events_are_immutable');
+END;
