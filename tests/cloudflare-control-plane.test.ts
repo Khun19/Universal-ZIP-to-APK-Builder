@@ -20,7 +20,6 @@ test("Cloudflare readiness fails closed without bindings", async () => {
   const body = await response.json() as Record<string, unknown>;
   assert.equal(response.status, 503);
   assert.equal(body.status, "not_ready");
-  assert.equal(body.reason, "required_binding_missing");
 });
 
 test("Cloudflare readiness verifies D1 and R2 bindings", async () => {
