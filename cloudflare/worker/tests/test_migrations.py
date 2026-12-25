@@ -187,13 +187,17 @@ class ImmutableBuildEventsMigrationTests(unittest.TestCase):
             db.execute("DELETE FROM build_jobs WHERE id = 'build-1'")
         db.rollback()
 
+        count_before_append = db.execute(
+            "SELECT COUNT(*) FROM build_events"
+        ).fetchone()[0]
         db.execute(
             "INSERT INTO build_events (build_id, event_type, to_status) "
             "VALUES ('build-1', 'still-appendable', 'QUEUED')"
         )
         db.commit()
         self.assertEqual(
-            db.execute("SELECT COUNT(*) FROM build_events").fetchone()[0], 2
+            db.execute("SELECT COUNT(*) FROM build_events").fetchone()[0],
+            count_before_append + 1,
         )
         self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
