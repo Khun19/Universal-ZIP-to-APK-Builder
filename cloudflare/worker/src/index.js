@@ -18,18 +18,18 @@ function json(data, status = 200, requestId = crypto.randomUUID()) {
 
 async function ready(env) {
   if (!env?.DB || !env?.ARTIFACTS) {
-    return { ready: false, reason: "required_binding_missing" };
+    return { ready: false };
   }
 
   try {
     const db = await env.DB.prepare("SELECT 1 AS ok").first();
-    if (db?.ok !== 1) return { ready: false, reason: "database_unavailable" };
+    if (db?.ok !== 1) return { ready: false };
 
     // A bounded metadata-only listing verifies the R2 binding without reading object data.
     await env.ARTIFACTS.list({ limit: 1 });
     return { ready: true };
   } catch {
-    return { ready: false, reason: "dependency_unavailable" };
+    return { ready: false };
   }
 }
 
@@ -58,7 +58,6 @@ export default {
         service: SERVICE,
         version: VERSION,
         status: state.ready ? "ready" : "not_ready",
-        reason: state.reason,
       }, state.ready ? 200 : 503, requestId);
     }
 
