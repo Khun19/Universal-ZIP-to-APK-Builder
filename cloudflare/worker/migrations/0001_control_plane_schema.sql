@@ -1,6 +1,6 @@
 -- RZ Builder control-plane schema.
 -- Apply only to rz-builder-control-plane-dev after reviewing the migration.
-PRAGMA foreign_keys = ON;
+-- D1 enforces foreign keys by default; do not attempt to toggle them in a migration.
 
 CREATE TABLE IF NOT EXISTS api_clients (
   id TEXT PRIMARY KEY,
