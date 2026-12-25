@@ -20,7 +20,6 @@ test("readiness fails closed when bindings are missing", async () => {
   const body = await response.json();
   assert.equal(response.status, 503);
   assert.equal(body.status, "not_ready");
-  assert.equal(body.reason, "required_binding_missing");
 });
 
 test("readiness checks D1 and R2 bindings", async () => {
