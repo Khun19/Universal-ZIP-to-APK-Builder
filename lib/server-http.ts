@@ -148,7 +148,8 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     // Keep upload temporaries in a dedicated directory owned by this server.
     // Cleanup below reconstructs the target from this fixed directory and the
     // generated basename, rather than deleting an arbitrary path value.
-    const uploadTempDir = path.resolve(process.cwd(), '.workspace', '.uploads');
+    const uploadTempRoot = path.resolve(process.cwd(), '.workspace', '.uploads');
+    const uploadTempDir = path.join(uploadTempRoot, randomUUID());
     fs.mkdirSync(uploadTempDir, { recursive: true });
     const form = formidable({
       uploadDir: uploadTempDir,
@@ -157,23 +158,24 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     });
 
     form.parse(req, async (err, fields, files) => {
-      if (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Upload failed', details: err.message }));
-        return;
-      }
-
-      const uploadedFile = Array.isArray(files.file) ? files.file[0] : files.file;
-      if (!uploadedFile) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'No zip file provided.' }));
-        return;
-      }
-
-      const buildId = `zip-build-${randomUUID()}`;
-      const workspaceDir = path.join(process.cwd(), '.workspace', buildId);
+      let workspaceDir: string | undefined;
       try {
-        console.log(`\n📦 [${buildId}] Extracting...`);
+        if (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Upload failed', details: err.message }));
+          return;
+        }
+
+        const uploadedFile = Array.isArray(files.file) ? files.file[0] : files.file;
+        if (!uploadedFile) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'No zip file provided.' }));
+          return;
+        }
+
+        const buildId = 'zip-build-' + randomUUID();
+        workspaceDir = path.join(process.cwd(), '.workspace', buildId);
+        console.log('\n📦 [' + buildId + '] Extracting...');
         const filePaths = await (await import('./security/src/index.ts')).safeExtract(uploadedFile.filepath, workspaceDir);
         // Read only the root manifest through a fixed, workspace-owned path.
         // Archive entry names are untrusted input and must not be used in filesystem joins.
@@ -184,7 +186,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
           ? parsedPackageJson as Record<string, unknown>
           : {};
 
-        console.log(`🚀 Building APK...`);
+        console.log('🚀 Building APK...');
         const analysis = analyzeProjectFiles(filePaths, packageJson);
         if (analysis.projectType === 'Unknown') {
           throw new Error('Unable to determine project type');
@@ -214,17 +216,17 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
           res.end(JSON.stringify({ error: 'APK Build Failed', logs: result.logs }));
         }
       } catch (error: any) {
-        fs.rmSync(workspaceDir, { recursive: true, force: true });
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Server Error', details: error.message }));
-      } finally {
-        const uploadTempPath = path.resolve(
-          uploadTempDir,
-          path.basename(uploadedFile.filepath),
-        );
-        if (path.dirname(uploadTempPath) === uploadTempDir) {
-          fs.rmSync(uploadTempPath, { force: true });
+        if (workspaceDir) {
+          fs.rmSync(workspaceDir, { recursive: true, force: true });
         }
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Server Error', details: error.message }));
+        }
+      } finally {
+        // Every request gets a private upload directory. Removing the directory
+        // also removes partial files when Formidable reports an upload error.
+        fs.rmSync(uploadTempDir, { recursive: true, force: true });
       }
     });
   } else {

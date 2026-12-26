@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import {
   ensureAapt2Override,
+  ensureMavenCentralMirror,
+  hasGoogleMavenCentralMirror,
   ensureReferencedDebugKeystore,
   executeBuildJob,
   validateReactNativeApkNativeRuntime,
@@ -19,6 +21,320 @@ import * as path from 'path';
 import * as os from 'os';
 import { exec } from 'node:child_process';
 
+
+
+test('accepts only the exact HTTPS Google Maven mirror host and repository path', () => {
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }"),
+    true,
+  );
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url 'https://attacker.example/maven-central.storage-download.googleapis.com/maven2/' }"),
+    false,
+  );
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url 'https://maven-central.storage-download.googleapis.com.attacker.example/maven2/' }"),
+    false,
+  );
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url 'http://maven-central.storage-download.googleapis.com/maven2/' }"),
+    false,
+  );
+});
+
+test('inserts the trusted mirror before Groovy and Kotlin plugin repositories', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-mirror-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\n",
+    );
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle.kts'),
+      "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\n",
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const groovy = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    const kotlin = fs.readFileSync(path.join(root, 'settings.gradle.kts'), 'utf8');
+    assert.ok(groovy.indexOf('maven { url') < groovy.indexOf('google()'));
+    assert.ok(kotlin.indexOf('maven { url = uri(') < kotlin.indexOf('google()'));
+    assert.strictEqual(hasGoogleMavenCentralMirror(groovy), true);
+    assert.strictEqual(hasGoogleMavenCentralMirror(kotlin), true);
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('adds a mirror independently to every Gradle repository scope', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-multiple-mirrors-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        'pluginManagement { repositories { maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }; gradlePluginPortal() } }',
+        'dependencyResolutionManagement { repositories { mavenCentral() } }',
+        '',
+      ].join('\n'),
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.strictEqual(
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+      2,
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('does not duplicate a trusted mirror in a multiline nested repository block', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-multiline-mirror-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        'pluginManagement {',
+        '  repositories {',
+        '    google()',
+        '    maven {',
+        '      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")',
+        '    }',
+        '    gradlePluginPortal()',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.strictEqual(
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+      1,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('comments and unrelated strings cannot spoof an existing Maven Central mirror', () => {
+  const fixtures = [
+    {
+      name: 'line comment',
+      content: [
+        'repositories {',
+        '  // https://maven-central.storage-download.googleapis.com/maven2/',
+        '  mavenCentral()',
+        '}',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'block comment',
+      content: [
+        'repositories {',
+        '  /* https://maven-central.storage-download.googleapis.com/maven2/ */',
+        '  mavenCentral()',
+        '}',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'unrelated string literal',
+      content: [
+        'repositories {',
+        '  def documentationUrl = "https://maven-central.storage-download.googleapis.com/maven2/"',
+        '  mavenCentral()',
+        '}',
+        '',
+      ].join('\n'),
+    },
+  ];
+
+  for (const fixture of fixtures) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-mirror-spoof-'));
+    try {
+      fs.writeFileSync(path.join(root, 'settings.gradle'), fixture.content);
+      assert.strictEqual(
+        ensureMavenCentralMirror(root),
+        true,
+        fixture.name + ' must not suppress trusted mirror insertion',
+      );
+      const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+      assert.strictEqual(
+        (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+        2,
+        fixture.name + ' should retain the spoof and add one real declaration',
+      );
+      assert.strictEqual(
+        ensureMavenCentralMirror(root),
+        false,
+        fixture.name + ' should remain idempotent after insertion',
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('spoofed mirror text does not suppress trusted mirror insertion', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-spoofed-mirror-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'build.gradle'),
+      "repositories { maven { url 'https://attacker.example/maven-central.storage-download.googleapis.com/maven2/' } }\n",
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const build = fs.readFileSync(path.join(root, 'build.gradle'), 'utf8');
+    assert.strictEqual(hasGoogleMavenCentralMirror(build), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('ignores commented-out repository blocks and only inserts into executable blocks', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-commented-block-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        '// repositories { mavenCentral() }',
+        '/* repositories {',
+        '   mavenCentral()',
+        '} */',
+        'allprojects {',
+        '  repositories {',
+        '    mavenCentral()',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.match(settings, /\/\/ repositories \{ mavenCentral\(\) \}/);
+    assert.match(settings, /\/\* repositories \{/);
+    assert.strictEqual(
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+      1,
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('handles multiline and nested executable repository scopes independently', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-nested-scopes-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        'pluginManagement {',
+        '  repositories {',
+        '    google()',
+        '    mavenCentral()',
+        '  }',
+        '}',
+        'allprojects {',
+        '  subprojects {',
+        '    repositories {',
+        '      mavenCentral()',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.strictEqual(
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+      2,
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('nested project repository scopes are checked independently when a child already has a mirror', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-nested-mirror-isolation-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        'allprojects {',
+        '  repositories {',
+        '    mavenCentral()',
+        '  }',
+        '  subprojects {',
+        '    repositories {',
+        '      maven {',
+        '        url "https://maven-central.storage-download.googleapis.com/maven2/"',
+        '      }',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    );
+
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.strictEqual(
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+      2,
+      'the parent needs a mirror while the child mirror must not be duplicated',
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('ignores Groovy slashy and dollar-slashy string contents when locating repositories', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-slashy-strings-'));
+  try {
+    const source = [
+      'def slashy = /repositories { mavenCentral() }/',
+      'def dollarSlashy = $/repositories { mavenCentral() }/$',
+      'allprojects {',
+      '  repositories {',
+      '    mavenCentral()',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(root, 'build.gradle'), source);
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const updated = fs.readFileSync(path.join(root, 'build.gradle'), 'utf8');
+    assert.ok(updated.includes('def slashy = /repositories { mavenCentral() }/'));
+    assert.ok(updated.includes('def dollarSlashy = $/repositories { mavenCentral() }/$'));
+    assert.strictEqual((updated.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length, 1);
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('uses the effective last URL assignment in a Maven declaration', () => {
+  const trusted = 'https://maven-central.storage-download.googleapis.com/maven2/';
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url '" + trusted + "'; url 'https://repo.maven.apache.org/maven2' }"),
+    false,
+  );
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url 'https://repo.maven.apache.org/maven2'; url '" + trusted + "' }"),
+    true,
+  );
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url '" + trusted + "'; url providers.gradleProperty('mirrorUrl').get() }"),
+    false,
+  );
+});
 
 test('Uses the pnpm workspace root and hoisted linker for React Native installs', () => {
   const fixturePath = path.resolve('./tests/fixtures/react-native-project');
