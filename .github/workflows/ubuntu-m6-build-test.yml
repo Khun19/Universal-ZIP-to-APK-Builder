@@ -7,6 +7,7 @@ on:
       - fix/m6-runtime-interaction
       - feat/main-m2-m6-framework-integration
       - main
+      - security/m6-signed-attestation-hardening
   pull_request:
     branches:
       - main
@@ -14,6 +15,8 @@ on:
 
 permissions:
   contents: read
+  id-token: write
+  attestations: write
 
 jobs:
   m6-build-test:
@@ -264,6 +267,30 @@ jobs:
             --expected-run-id "$GITHUB_RUN_ID" \
             --registry docs/tested-apk-registry.json \
             --output bare-scaffold-apk-identity-gate-report.json
+
+      - name: Generate signed provenance attestation for M6 APK
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: .workspace/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Generate signed provenance attestation for bare-scaffold APK
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: .workspace/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Independently verify signed APK attestations
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh --version
+          gh attestation verify \
+            .workspace/m6-react-native-direct-integration/android/app/build/outputs/apk/debug/app-debug.apk \
+            --repo "$GITHUB_REPOSITORY"
+          gh attestation verify \
+            .workspace/m6-bare-react-native-scaffold-test/android/app/build/outputs/apk/debug/app-debug.apk \
+            --repo "$GITHUB_REPOSITORY"
 
       - name: Upload APK checksum and provenance
         uses: actions/upload-artifact@v4
