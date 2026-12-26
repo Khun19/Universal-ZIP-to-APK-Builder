@@ -1,0 +1,35 @@
+name: Cloudflare Control Plane Tests
+
+on:
+  pull_request:
+    paths:
+      - "cloudflare/worker/**"
+      - "docs/ADR/0002-cloudflare-build-control-plane.md"
+      - ".github/workflows/cloudflare-control-plane-tests.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "cloudflare/worker/**"
+      - "docs/ADR/0002-cloudflare-build-control-plane.md"
+      - ".github/workflows/cloudflare-control-plane-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-tests:
+    name: Worker unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify Node.js
+        run: node --version
+      - name: Run Worker tests
+        run: node --test cloudflare/worker/tests/index.test.js
