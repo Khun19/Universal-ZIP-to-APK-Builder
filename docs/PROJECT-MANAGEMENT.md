@@ -59,18 +59,25 @@ If the secret is absent, ordinary issue/PR events emit a warning and skip projec
 
 ## Acceptance gates
 
+The board configuration and initial bootstrap below are historical setup evidence. The following table is the latest recorded PR #151 candidate evidence as of 2026-12-26; it is not a milestone acceptance decision.
+
 | Gate | Current evidence / status |
 |---|---|
-| Source integration | PASS — workflow, docs, and templates are on PR #144 |
-| Exact-head CI | PASS — all six registered checks passed for `5904d556ab2ee37742e241ca15d2295f8d0ca7a2` |
-| Board bootstrap | PASS — Project Management Control Center run #3 completed successfully |
-| Field verification | PASS — workflow log lists Status, Priority, Gate, Progress, Workstream, and Evidence |
-| Repository link / privacy | PASS — existing linked Project V2 reused and explicitly set private |
-| Triggering PR synchronization | PASS — PR lifecycle workflow completed without GraphQL item-sync errors |
-| Existing open issue/PR synchronization | PENDING — requires default-branch workflow dispatch with `sync-open-work` |
-| CI evidence sync into board | PENDING — `workflow_run` activates after this workflow is on the default branch |
-| Security | PASS — token is an Actions secret; no token value is committed |
-| Governance | PASS — no automatic merge, issue closure, branch protection change, or device PASS inference |
+| PR item lifecycle synchronization | PASS — [Project Management Control Center run #51856697132](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/51856697132) completed successfully for candidate head `fe55e485a76d7db704bfac3c448e5b9be2619d65`. |
+| Builder Quality Gates | PASS — [run #51856697237](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/51856697237), exact candidate head. |
+| CodeQL Advanced | PASS — [run #51856697155](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/51856697155), exact candidate head. |
+| M4 Vite PWA fixture build | PASS — [run #51856697148](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/51856697148), exact candidate head; fixture-specific only. |
+| M5 Flutter build | IN PROGRESS at snapshot — [run #51856697140](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/51856697140). |
+| M6 Ubuntu build | IN PROGRESS at snapshot — [run #51856697170](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/51856697170). |
+| M6 Community Chat ZIP-to-APK | IN PROGRESS at snapshot — [run #51856697212](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/51856697212). |
+| Android Emulator Device Test | IN PROGRESS at snapshot — [run #51856697131](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/51856697131). |
+| Board field-by-field verification for PR #151 | NOT VERIFIED by this run summary; do not infer field values from workflow success alone. |
+| Existing open issue/PR synchronization | PENDING — requires the documented default-branch `sync-open-work` dispatch. |
+| CI evidence sync via `workflow_run` | PENDING until the workflow is present on the default branch and its post-merge behavior is verified. |
+| Production sandbox supervisor | NOT IMPLEMENTED — external ZIP builds remain fail-closed. |
+| Independent review of exact candidate SHA | NOT VERIFIED. |
+| Physical-device acceptance | NOT RUN. |
+| M1 user acceptance / merge | PENDING — PR #151 remains Draft; no merge or next-milestone progression is authorized by CI alone. |
 
 ## Development loop
 

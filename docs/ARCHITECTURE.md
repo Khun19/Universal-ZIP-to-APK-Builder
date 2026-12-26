@@ -2,7 +2,9 @@
 
 ## 1. Purpose
 
-The Builder is a GitHub Actions-first ZIP-to-APK orchestration system. It accepts an untrusted project ZIP, determines what kind of Android-buildable project it contains, invokes the correct real build flow on an Ubuntu runner, validates the resulting APK, and reports truthful evidence. Real-device acceptance remains a separate gate when required.
+RZ Builder is intended to be a standalone, phone-friendly Android application for ordinary Android users. Its end-user flow is: select a project ZIP → validate and analyze it → request a real build → track truthful status/logs → download a verified APK → install or share it. End users must not need Termux, Root, an Android SDK, or a command line.
+
+The build platform behind the app is GitHub Actions on Ubuntu. It accepts only supported project types, invokes their real Android build flows, validates the resulting APK, and records provenance. The repository currently contains implementation code, CI workflows, and a UI source/prototype; this document does not claim that the standalone Android product is already production-accepted. Real-device acceptance remains a separate gate when required.
 
 ### Canonical three-layer product architecture
 
@@ -12,7 +14,7 @@ The product has exactly three canonical development layers:
 2. **Layer 2 — Termux Environment Setup**
 3. **Layer 3 — GitHub Builder Code**
 
-These layers define the product architecture, not execution priority. GitHub Actions on Ubuntu is the canonical APK build/CI executor. Termux is the primary local phone-first environment under ADR 0001 for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only tasks. A primary local environment does not imply that Termux is the canonical APK build executor or a routine build prerequisite. Do not expand the layers by treating legacy server, database, queue, worker, Docker/container, hosted-backend, or Replit infrastructure as additional product layers.
+These layers define the product architecture, not execution priority. GitHub Actions on Ubuntu is the canonical APK build/CI executor. Termux is the primary local phone-first environment under ADR 0001 for setup, source inspection, local development, diagnosis, recovery, and explicitly required local-only tasks. A primary local environment does not imply that Termux is the canonical APK build executor or a routine build prerequisite. Do not expand the layers by treating legacy API-server, database, queue, worker, Docker/container, or Replit infrastructure as additional product layers.
 
 ### Secondary / Legacy boundary
 
@@ -27,6 +29,21 @@ The following may exist for compatibility, history, CI, or cleanup, but are **no
 - other explicitly retired or legacy deployment components
 
 New development must not depend on these components as required product architecture unless a new ADR explicitly changes this decision.
+
+### Approved artifact-storage and orchestration services
+
+Cloudflare services support Layer 3; they do not create a fourth product layer and do not replace the canonical Ubuntu build executor.
+
+- **Cloudflare R2 — approved artifact storage/distribution:** store completed APKs and related build artifacts. R2 is object storage only; it does not run Gradle, Flutter, React Native, or other build commands.
+- **Cloudflare Workers — approved secure orchestration direction:** when implemented, provide a server-side API/control plane for upload admission, authorization, quota enforcement, job coordination, and secure GitHub Actions dispatch. Workers must not execute untrusted project build commands directly.
+- **Credential boundary:** GitHub tokens, R2 credentials, signing keys, and other privileged secrets remain in server-side secrets/configuration. Never package them in the Android APK, ZIP input, logs, or public artifacts.
+- **Optional services:** D1, Queues, FCM, Sentry, and external backup providers are not mandatory by default. Add them only when a concrete requirement, threat model, and ADR justify them.
+
+The canonical execution sequence remains:
+
+`Android App → secure orchestration → GitHub Actions / Ubuntu build executor → APK validation + provenance → R2 artifact storage/delivery → Android device`
+
+A service integration is not considered implemented merely because its name appears in documentation. Each integration requires code, access-control tests, failure handling, and exact-environment evidence.
 
 Canonical lifecycle:
 
