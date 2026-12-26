@@ -92,9 +92,12 @@ test(
       })),
     });
 
-    assert.strictEqual(result.success, true, result.error || result.logs.join('\n'));
+    assert.strictEqual(result.success, true, [result.error, ...result.logs].filter(Boolean).join('\n'));
     assert.strictEqual(result.projectType, 'React Native');
     assert.strictEqual(result.strategyName, 'react-native');
+    assert.ok(result.logs.some((log) => log.includes('React Native Gradle mirror setup:')));
+    const generatedSettings = fs.readFileSync(path.join(path.resolve('./.workspace/m6-react-native-direct-integration'), 'android/settings.gradle'), 'utf8');
+    assert.ok(generatedSettings.indexOf('maven-central.storage-download.googleapis.com/maven2/') < generatedSettings.indexOf('mavenCentral()'));
     assert.ok(result.outputPath?.endsWith('.apk'));
 
     const apkPath = result.outputPath as string;

@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import {
   ensureAapt2Override,
+  ensureMavenCentralMirror,
+  hasGoogleMavenCentralMirror,
   ensureReferencedDebugKeystore,
   executeBuildJob,
   validateReactNativeApkNativeRuntime,
@@ -19,6 +21,88 @@ import * as path from 'path';
 import * as os from 'os';
 import { exec } from 'node:child_process';
 
+
+
+test('accepts only the exact HTTPS Google Maven mirror host and repository path', () => {
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }"),
+    true,
+  );
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url 'https://attacker.example/maven-central.storage-download.googleapis.com/maven2/' }"),
+    false,
+  );
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url 'https://maven-central.storage-download.googleapis.com.attacker.example/maven2/' }"),
+    false,
+  );
+  assert.strictEqual(
+    hasGoogleMavenCentralMirror("maven { url 'http://maven-central.storage-download.googleapis.com/maven2/' }"),
+    false,
+  );
+});
+
+test('inserts the trusted mirror before Groovy and Kotlin plugin repositories', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-mirror-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\n",
+    );
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle.kts'),
+      "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\n",
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const groovy = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    const kotlin = fs.readFileSync(path.join(root, 'settings.gradle.kts'), 'utf8');
+    assert.ok(groovy.indexOf('maven { url') < groovy.indexOf('google()'));
+    assert.ok(kotlin.indexOf('maven { url = uri(') < kotlin.indexOf('google()'));
+    assert.strictEqual(hasGoogleMavenCentralMirror(groovy), true);
+    assert.strictEqual(hasGoogleMavenCentralMirror(kotlin), true);
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('adds a mirror independently to every Gradle repository scope', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-multiple-mirrors-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'settings.gradle'),
+      [
+        'pluginManagement { repositories { maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }; gradlePluginPortal() } }',
+        'dependencyResolutionManagement { repositories { mavenCentral() } }',
+        '',
+      ].join('\n'),
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const settings = fs.readFileSync(path.join(root, 'settings.gradle'), 'utf8');
+    assert.strictEqual(
+      (settings.match(/maven-central\.storage-download\.googleapis\.com\/maven2\//g) ?? []).length,
+      2,
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('spoofed mirror text does not suppress trusted mirror insertion', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-gradle-spoofed-mirror-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'build.gradle'),
+      "repositories { maven { url 'https://attacker.example/maven-central.storage-download.googleapis.com/maven2/' } }\n",
+    );
+    assert.strictEqual(ensureMavenCentralMirror(root), true);
+    const build = fs.readFileSync(path.join(root, 'build.gradle'), 'utf8');
+    assert.strictEqual(hasGoogleMavenCentralMirror(build), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('Uses the pnpm workspace root and hoisted linker for React Native installs', () => {
   const fixturePath = path.resolve('./tests/fixtures/react-native-project');
