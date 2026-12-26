@@ -1,0 +1,87 @@
+name: Security Dependency and Template Verification
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'package.json'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/security-lockfile-regeneration.yml'
+      - 'pnpm-lock.yaml'
+      - 'examples/react-native-chat-demo/package.json'
+      - 'examples/react-native-chat-demo/pnpm-workspace.yaml'
+      - 'examples/react-native-chat-demo/pnpm-lock.yaml'
+      - 'templates/react-vite/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-dependency-verification-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  verify-dependencies-and-template:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+    steps:
+      - name: Checkout exact source head
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Verify exact source identity
+        run: |
+          test "$GITHUB_EVENT_NAME" = "pull_request"
+          test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          test "$ACTUAL_SHA" = "$EXPECTED_SHA"
+          echo "SOURCE_SHA=$ACTUAL_SHA" | tee source-identity.txt
+          node --version
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.23.0
+
+      - name: Verify root lockfile with frozen install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Verify standalone example lockfile with frozen install
+        working-directory: examples/react-native-chat-demo
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Verify React/Vite template Node engine and build
+        working-directory: templates/react-vite
+        run: |
+          node -e "const p=require('./package.json'); if (p.engines?.node !== '^20.19.0 || >=22.12.0') throw new Error('React/Vite template Node engine does not satisfy Vite 7 requirements')"
+          npm install --package-lock=false --no-audit --no-fund --ignore-scripts
+          npm run build
+          node -e "const fs=require('node:fs'); const html=fs.readFileSync('dist/index.html','utf8'); if (!/src=['\"]\\.\\/assets\\//.test(html)) throw new Error('Vite output must use relative ./assets/ URLs for WebView packaging'); if (/src=['\"]\\/assets\\//.test(html)) throw new Error('Vite output contains an absolute /assets/ URL')"
+
+      - name: Verify committed lockfiles did not drift
+        run: |
+          git diff --check
+          git diff --exit-code -- pnpm-lock.yaml examples/react-native-chat-demo/pnpm-lock.yaml
+          sha256sum pnpm-lock.yaml examples/react-native-chat-demo/pnpm-lock.yaml | tee pnpm-lock.sha256
+
+      - name: Upload dependency and template evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: security-dependency-template-verification
+          path: |
+            pnpm-lock.sha256
+            source-identity.txt
+          if-no-files-found: error
+          retention-days: 14

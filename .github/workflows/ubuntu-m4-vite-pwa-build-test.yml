@@ -8,6 +8,7 @@ on:
       - 'scripts/**'
       - 'tests/pipeline.test.ts'
       - 'tests/fixtures/vite-pwa-project/**'
+      - 'templates/react-vite/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'

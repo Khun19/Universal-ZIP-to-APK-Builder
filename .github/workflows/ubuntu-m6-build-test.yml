@@ -103,10 +103,48 @@ jobs:
           echo "Source commit: $SOURCE_COMMIT"
           echo "Workflow checkout/merge SHA: $WORKFLOW_SHA"
 
+      - name: Configure Google-hosted Maven Central mirror for Gradle
+        shell: bash
+        run: bash scripts/configure-gradle-maven-mirror.sh
+
       - name: Run M6 React Native pipeline test
+        shell: bash
         run: |
+          set -euo pipefail
           pnpm exec tsx --test tests/apk-identity-gate.test.ts
-          RUN_ANDROID_INTEGRATION=1 pnpm exec tsx --test tests/react-native-pipeline.test.ts tests/react-native-bare-scaffold.test.ts
+          set -euo pipefail
+          run_with_maven_429_retry() {
+            local attempt=1 max_attempts=4 delay=15 status=0
+            local aggregate_log="${RUNNER_TEMP}/maven-retry-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+            : > "$aggregate_log"
+            while (( attempt <= max_attempts )); do
+              local attempt_log="${RUNNER_TEMP}/maven-attempt-${GITHUB_RUN_ID}-${attempt}.log"
+              echo "Maven Central retry wrapper: attempt ${attempt}/${max_attempts}"
+              : > "$attempt_log"
+              set +e
+              "$@" 2>&1 | tee "$attempt_log"
+              status=${PIPESTATUS[0]}
+              set -e
+              cat "$attempt_log" >> "$aggregate_log"
+              if (( status == 0 )); then
+                echo "Dependency/build command succeeded on attempt ${attempt}."
+                return 0
+              fi
+              if ! grep -Eqi 'status code 429|Too Many Requests|HTTP 429' "$attempt_log"; then
+                echo "Command failed without an HTTP 429 response; not retrying." >&2
+                return "$status"
+              fi
+              if (( attempt == max_attempts )); then
+                echo "HTTP 429 persisted after ${max_attempts} attempts." >&2
+                return "$status"
+              fi
+              echo "Maven Central returned HTTP 429; waiting ${delay}s before retry."
+              sleep "$delay"
+              delay=$((delay * 2))
+              attempt=$((attempt + 1))
+            done
+          }
+          run_with_maven_429_retry env RUN_ANDROID_INTEGRATION=1 pnpm exec tsx --test tests/react-native-pipeline.test.ts tests/react-native-bare-scaffold.test.ts
 
       - name: Find APK
         run: |

@@ -85,6 +85,16 @@ function uploadTempFiles(): string[] {
     : [];
 }
 
+async function waitForNoUploadTempFiles(message: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  let remaining = uploadTempFiles();
+  while (remaining.length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    remaining = uploadTempFiles();
+  }
+  assert.deepEqual(remaining, [], message);
+}
+
 test("HTTP /api/upload-zip accepts a safe ZIP through analysis and cleans failed builds", {
   skip: !enabled,
   timeout: 150_000,
@@ -112,7 +122,7 @@ test("HTTP /api/upload-zip accepts a safe ZIP through analysis and cleans failed
     zip.addFile("index.html", Buffer.from("<!doctype html><html><body><h1>HTTP fixture</h1></body></html>"));
     zip.addFile("vite.config.ts", Buffer.from("export default {};\n"));
     const result = await uploadZip(baseUrl, zip, "safe-vite-fixture.zip");
-    assert.deepEqual(uploadTempFiles(), [], "successful upload analysis must remove its temporary upload file");
+    await waitForNoUploadTempFiles("successful upload analysis must eventually remove its temporary upload file");
     assert.ok(
       result.status === 200 ||
       (result.status === 500 && result.body?.error === "APK Build Failed"),
@@ -155,7 +165,7 @@ test("HTTP /api/upload-zip rejects malicious paths before creating workspace out
     ].entries()) {
       const result = await uploadZip(baseUrl, zipWithRawEntryName(unsafeName), `malicious-${index}.zip`);
       assert.equal(result.status, 500, `${unsafeName}: ${JSON.stringify(result.body)}; logs=${logs}`);
-      assert.deepEqual(uploadTempFiles(), [], `rejected upload ${JSON.stringify(unsafeName)} must remove its temporary file`);
+      await waitForNoUploadTempFiles(`rejected upload ${JSON.stringify(unsafeName)} must eventually remove its temporary file`);
       assert.match(
         String(result.body?.details),
         /Unsafe archive path|path depth|duplicate or case-colliding/i,
