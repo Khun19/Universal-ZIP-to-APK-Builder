@@ -440,6 +440,12 @@ jobs:
           print(f"PASS: no app-specific fatal exception, native signal, or process death for {package}")
           PY
 
+      - name: Build nested Expo ZIP and validate APK on Emulator
+        env:
+          RUN_NESTED_EXPO_ZIP_INTEGRATION: '1'
+          BUILD_TIMEOUT_MS: '3600000'
+        run: pnpm exec tsx --test tests/nested-expo-zip-emulator.test.ts
+
       - name: Finalize Emulator test evidence
         if: always()
         timeout-minutes: 2

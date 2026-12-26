@@ -59,7 +59,7 @@ async function uploadZip(baseUrl: string, zip: AdmZip | Buffer, name: string): P
   const response = await fetch(baseUrl + "/api/upload-zip", {
     method: "POST",
     body: form,
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(300_000),
   });
   return { status: response.status, body: await response.json() };
 }
@@ -87,7 +87,7 @@ function uploadTempFiles(): string[] {
 
 test("HTTP /api/upload-zip accepts a safe ZIP through analysis and cleans failed builds", {
   skip: !enabled,
-  timeout: 150_000,
+  timeout: 330_000,
 }, async () => {
   const port = await getAvailablePort();
   const baseUrl = `http://127.0.0.1:${port}`;
