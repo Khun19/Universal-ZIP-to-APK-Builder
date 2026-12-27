@@ -29,6 +29,16 @@ Migration: `migrations/0001_control_plane_schema.sql`
 
 It defines API clients, build jobs, append-only build events, and GitHub dispatch tracking. It is intentionally separate from Worker deployment; apply and verify it as a distinct database migration step.
 
+
+### Migration order and audit-event retention
+
+For a new database, apply `migrations/0001_control_plane_schema.sql`.
+For a database that already applied 0001, apply `migrations/0002_immutable_build_events.sql` once.
+
+The 0002 migration rebuilds `build_events` while preserving all event columns and the legacy `AUTOINCREMENT` high-water mark, changes its parent reference to `ON DELETE RESTRICT`, and installs immutable child-row ID locks. The locks prevent SQLite `REPLACE` conflict handling from deleting an existing event even when recursive triggers are disabled. The fresh-install 0001 schema installs the same lock mechanism. Triggers reject ordinary updates/deletes of event and lock rows.
+
+This is database-level protection against application/runtime DML, not cryptographic tamper evidence or protection against an account/operator that can alter the schema, drop triggers, or replace the database. Keep D1 migration access restricted and retain independent backups for stronger audit requirements. Do not describe this table as administrator-proof or WORM storage.
+
 ## Security boundary
 
 The Worker is orchestration only. GitHub Actions on Ubuntu remains the canonical APK executor. R2 stores private inputs and outputs; it does not execute builds. Never route untrusted ZIPs to the legacy BullMQ/Redis/Docker worker.
