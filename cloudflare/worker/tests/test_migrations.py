@@ -132,6 +132,30 @@ class ImmutableBuildEventsMigrationTests(unittest.TestCase):
         db.rollback()
         self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_upgrade_preserves_autoincrement_high_water_when_all_events_deleted(self):
+        db = legacy_database_for_upgrade()
+        db.execute("DELETE FROM build_events")
+        db.commit()
+        self.assertEqual(
+            db.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'build_events'"
+            ).fetchone()[0],
+            3,
+        )
+
+        db.executescript((MIGRATIONS / "0002_immutable_build_events.sql").read_text())
+
+        db.execute(
+            "INSERT INTO build_events (build_id, event_type, to_status) "
+            "VALUES ('build-1', 'after-empty-upgrade', 'QUEUED')"
+        )
+        db.commit()
+        new_id = db.execute(
+            "SELECT id FROM build_events WHERE event_type = 'after-empty-upgrade'"
+        ).fetchone()[0]
+        self.assertEqual(new_id, 4)
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def assert_immutable(self, db):
         with self.assertRaisesRegex(sqlite3.IntegrityError, "build_events_are_immutable"):
             db.execute("UPDATE build_events SET event_type = 'tampered' WHERE id = 1")
