@@ -158,19 +158,37 @@ The independent reviewer should provide:
 
 No reviewer should be described as independent unless the reviewer is external to the implementation and has no material conflict of interest. Automated tools and AI code-review bots are supporting evidence only.
 
-## 8. OSTIF preparation checklist mapping
+## 8. OSTIF Security Best Practices — Six-Area Readiness Matrix
 
-| OSTIF guide area | RZ Builder current position | Remaining preparation |
-|---|---|---|
-| Project introduction / security posture | Architecture and security-boundary docs exist | Prepare a concise system overview and clearly state production ZIP builds remain fail-closed |
-| Private vulnerability reporting | Root `SECURITY.md` directs reports to GitHub private vulnerability reporting | Verify the feature is enabled; designate a named handler and publish response expectations |
-| Internal vulnerability response | No complete response policy was located in the reviewed root documentation | Define severity triage, acknowledgement targets, coordinated disclosure, patch/release, and escalation |
-| Development and build pipeline | CI, CodeQL, and build-security standards exist | Review workflow permissions/action pinning, branch protections, secret handling, and reproducibility |
-| Up-to-date security | CodeQL workflow exists | Establish dependency/CVE update process and periodic vulnerability review |
-| Security knowledgebase | Architecture, security standards, migration docs, and PR evidence exist | Maintain an asset/dependency inventory, reviewer history, access/role inventory, and evidence index |
-| Security milestones | PR #153 targets a narrow integrity review | Define review triggers and broader audit gates; keep production deployment blocked until required security gates pass |
+**Assessment basis:** repository files and GitHub Actions evidence inspected on 2026-12-28. This is a preliminary self-assessment, not an independent audit. A status of `PARTIAL` means some supporting controls exist but the full requirement is not evidenced. `NOT VERIFIED` means the repository evidence available to this review cannot establish the control's live state.
 
-This is a documentation-based preliminary self-assessment, not a complete audit of repository settings or every workflow.
+| # | OSTIF area / reviewer requirement | RZ Builder implementation and evidence | Status | Reviewer verification / remediation |
+|---:|---|---|---|---|
+| 1 | **Private vulnerability reporting** — private reporting route, named handler, clear instructions and expectations | Root `SECURITY.md` instructs reporters not to open public issues and directs them to GitHub Private Vulnerability Reporting. It requests affected component, reproduction, impact and evidence. It does not name a security handler or publish acknowledgement/response targets. The live repository setting enabling Private Vulnerability Reporting was not verified. | **PARTIAL** | Confirm the GitHub private reporting feature is enabled; identify the responsible security contact/role; publish acknowledgement and update expectations without exposing private contact data unnecessarily. |
+| 2 | **Vulnerability response process** — acknowledgement, triage/severity, remediation, retest, disclosure and affected-user notification | `SECURITY.md` only says reports will be reviewed and triaged and may be handled through private advisories. No complete response policy with severity criteria, target timelines, escalation, fix validation, coordinated disclosure or affected-user notification was found in the reviewed root policy. | **NOT IMPLEMENTED / NOT EVIDENCED** | Create a response runbook covering intake, acknowledgement, severity, owner, containment, patch/release, independent retest, disclosure coordination, user notification and closure evidence. Define realistic targets rather than unsupported guarantees. |
+| 3 | **Secure development and build pipeline** — PR review, integration/edge tests, dependency checks, SAST, secrets and user-data handling | PR #153 exact source commit `52ba594b9b724d91cc1fbb8b1bcfd7d3cea599f3` was checked by 9 successful check runs: M6 React Native build, M5 Flutter build, M4 APK build, Builder Quality Gates, Worker unit tests, CodeQL (Actions and JavaScript/TypeScript), and Project Management synchronization. D1 migration tests passed. M6 produced APKs with identity/provenance gates passing. These CI results do not prove every workflow permission, secret-handling or user-data path has been manually reviewed. | **PARTIAL — CI EVIDENCE PASS** | Reviewer should inspect workflow token permissions, action pinning, PR checkout/fork trust boundaries, secret exposure, artifact retention/access, ZIP and user-data handling, and review edge-case/integration coverage. Record manual PR review separately from automated checks. |
+| 4 | **Dependency and security updates** — advisory monitoring, package/tool inventory and timely patching | CodeQL workflow exists and passed on the reviewed PR source commit. The standard `.github/dependabot.yml` path was not found on the PR branch. This does not establish whether Dependabot alerts, GitHub security updates, Renovate or another advisory process is enabled. | **NOT VERIFIED / PARTIAL** | Confirm repository dependency graph, Dependabot alerts/security updates or alternative automation, ecosystem coverage, update grouping, SLA/triage ownership, lockfile review and CI validation for security patches. |
+| 5 | **Documentation, knowledgebase and access inventory** — architecture, dependencies/SBOM, secure use, roles/permissions and secrets hygiene | Existing evidence includes `cloudflare/worker/README.md`, migration documentation, security boundary statements and this review packet. The README explicitly states D1 protections do not prevent a privileged operator from altering schema or replacing the database. A complete maintained SBOM/dependency inventory and access/role inventory were not established by this review. | **PARTIAL** | Add/maintain architecture and data-flow diagrams, generated SBOM or dependency inventory, trusted build/toolchain versions, access-role owners and periodic access review evidence. Keep secrets out of public docs and verify secret storage/rotation controls through authorized settings review. |
+| 6 | **Security milestones / re-review triggers** — repeat review after major release, permission/dependency change, public exposure increase or sensitive-data handling | The Cloudflare Worker README documents production enablement blockers and the current health/readiness-only deployment boundary. The review packet scopes a narrow D1 integrity review. A formal trigger matrix requiring threat-model/security review for the listed change categories was not found. | **PARTIAL** | Adopt explicit review triggers for major releases, authentication/authorization or permission changes, new dependencies/toolchains, public endpoints/exposure, sensitive data, storage/migration changes and build isolation changes. Record reviewer, scope, evidence and sign-off per trigger. |
+
+### Reviewer evidence index
+
+- Security reporting policy: [`SECURITY.md`](../../SECURITY.md).
+- Control-plane architecture and deployment/security boundary: [`cloudflare/worker/README.md`](../../cloudflare/worker/README.md).
+- D1 migration and regression coverage: `cloudflare/worker/migrations/0001_control_plane_schema.sql`, `cloudflare/worker/migrations/0002_immutable_build_events.sql`, and `cloudflare/worker/tests/test_migrations.py`.
+- PR review target: [PR #153](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/pull/153).
+- Exact source commit: `52ba594b9b724d91cc1fbb8b1bcfd7d3cea599f3`.
+- Exact-head M6 run (attempt 2): [run 52178368611](https://github.com/Khun19/Universal-ZIP-to-APK-Builder/actions/runs/52178368611).
+- M6 uploaded artifact: artifact ID `18004725057`, name `m6-build-apk`, archive SHA-256 `b04f37abfc8fe6bf899e97814542770459056b3f1314865700224212e626d02e`, expires `2027-01-10T22:15:13Z`.
+- Integration APK SHA-256: `4e59d35264736d4680ff20692f3658374d282d4c0512759f3681e8539f935e8d`; application ID `com.builder.m6reactnative`.
+- Bare-scaffold APK SHA-256: `f79c697080f28e195c2d790ea589d7a7d270ccca3d4b3d500d4e36b118e9e34c`; application ID `com.builderscaffold`.
+- Both M6 APK identity/provenance reports returned `valid: true`. The integration APK is marked device-test eligible subject to human source-diff review; the bare scaffold is not device-test eligible because a specific behavior change was not established.
+- Real-device acceptance remains `NOT_RUN`. CI APK generation is not device acceptance.
+- The M6 workflow log contains `fatal: origin/main...HEAD: no merge base` during an informational source/workflow identity step, but the job continued and all subsequent APK/provenance gates and artifact upload completed successfully. This warning should be investigated before relying on ancestry-based checks; it does not invalidate the completed APK gates by itself.
+
+### Repository setting verification boundary
+
+The following live settings were not verified through the available repository inspection: Private Vulnerability Reporting enablement, Dependabot alert/update state, secret-scanning state, branch protection/ruleset enforcement and collaborator/team access inventory. Do not mark these disabled or enabled without authoritative settings evidence.
 
 ## 9. Independent review sourcing and cost controls
 
@@ -189,16 +207,19 @@ Preferred order:
 
 **Current verdict: PREPARATION IN PROGRESS — NOT READY TO CLAIM INDEPENDENTLY REVIEWED.**
 
-- Scope definition: DRAFTED.
-- Exact-head CI snapshot: PASS for commit `912d0a1a34b88cdca28529e157c53f352d5a4954`.
-- CodeRabbit review: NOT VERIFIED (rate limited / neutral).
-- Independent human review: NOT RUN.
+- Six-area OSTIF self-assessment matrix: ADDED; areas 1, 3, 5 and 6 are PARTIAL; area 2 is NOT IMPLEMENTED / NOT EVIDENCED; area 4 is NOT VERIFIED / PARTIAL.
+- PR source commit: `52ba594b9b724d91cc1fbb8b1bcfd7d3cea599f3`.
+- Exact PR-head checks: 9 check runs completed successfully for the source commit.
+- M6 retry: PASS, run `52178368611`, attempt 2; both APK identity/provenance gates passed and artifact `18004725057` uploaded.
+- Real-device acceptance: NOT RUN.
+- CodeRabbit independent review: NOT VERIFIED (previous result neutral / rate limited).
+- Independent human security review: NOT RUN.
 - D1-native adversarial verification: NOT RUN.
 - Migration applied to development/production: NOT RUN (intentionally).
 - Worker deployment: NOT RUN (intentionally).
-- Merge: NOT RUN.
+- Merge: NOT RUN; PR #153 remains OPEN / DRAFT.
 
-Before sending this packet to a reviewer, update the PR branch to the current main base without rewriting history, rerun all required checks on the resulting exact head, and refresh this packet's commit and run references. Keep PR #153 in draft until independent review and all required evidence are complete.
+The PR base branch has advanced relative to the base SHA recorded in the earlier evidence snapshot. Before treating this as the final reviewer target, reconcile the branch with current `main` without rewriting history, rerun required checks on the resulting exact PR head, and refresh commit/run references. Keep PR #153 in draft until independent review and all required evidence are complete.
 
 ## References
 
