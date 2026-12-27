@@ -216,6 +216,9 @@ test("ZIP adversarial paths reject traversal, absolute paths, drive roots, NUL a
   for (const unsafe of [
     "../outside.txt",
     "nested/../../outside.txt",
+    "./normalized.txt",
+    "nested/./file.txt",
+    "nested/../same.txt",
     "/absolute.txt",
     "C:/outside.txt",
     "C:\\outside.txt",
@@ -258,6 +261,8 @@ test("HTTP ZIP upload checks the archive path before AdmZip allocation", async (
   const serverSource = await readFile(new URL("../lib/server-http.ts", import.meta.url), "utf8");
   assert.match(serverSource, /safeExtract\(uploadedFile\.filepath, workspaceDir\)/);
   assert.doesNotMatch(serverSource, /new AdmZip\(uploadedFile\.filepath\)/);
+  assert.match(serverSource, /path\.join\(uploadTempRoot, randomUUID\(\)\)/);
+  assert.match(serverSource, /rmSync\(uploadTempDir, \{ recursive: true, force: true \}\)/);
 });
 
 test("invalid configurable limits are rejected", () => {
