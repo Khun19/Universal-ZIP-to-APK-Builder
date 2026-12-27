@@ -102,6 +102,16 @@ test("HTTP /api/upload-zip blocks safe ZIPs before extraction when the sandbox s
   const before = workspaceBuildIds();
   try {
     await waitForServer(server, baseUrl);
+    const emptyForm = new FormData();
+    const emptyResponse = await fetch(baseUrl + "/api/upload-zip", {
+      method: "POST",
+      body: emptyForm,
+      signal: AbortSignal.timeout(30_000),
+    });
+    assert.equal(emptyResponse.status, 400);
+    assert.equal((await emptyResponse.json()).code, "ZIP_FILE_REQUIRED");
+    assert.deepEqual(uploadTempFiles(), [], "request without a ZIP must remove its private temporary directory");
+
     const zip = new AdmZip();
     zip.addFile("package.json", Buffer.from(JSON.stringify({
       name: "http-upload-fixture",
