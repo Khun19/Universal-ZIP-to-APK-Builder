@@ -4,7 +4,8 @@
 **Prepared:** 2026-12-28  
 **Repository:** https://github.com/Khun19/Universal-ZIP-to-APK-Builder  
 **Review target:** PR #153 — https://github.com/Khun19/Universal-ZIP-to-APK-Builder/pull/153  
-**Evidence commit reviewed:** `912d0a1a34b88cdca28529e157c53f352d5a4954`  
+**Initial code evidence commit:** `912d0a1a34b88cdca28529e157c53f352d5a4954`  
+**Follow-up all-events-deleted regression test commit:** `39e64d00975eb7ddcc696179f72f883ca3f05194`  
 **Branch:** `fix/d1-append-only-build-events`  
 **PR base at evidence snapshot:** `c7ae6eb3a620343f781824dca69a82a32a8a471a`  
 **Default branch at evidence snapshot:** `025ba9a628baa6f254345b5b2eb64a641c7f0fef`
@@ -102,7 +103,7 @@ The Cloudflare Control Plane Tests run completed successfully and included Worke
 - No migration has been applied to the development or production D1 database for this PR.
 - No D1-native reproduction has been recorded for the REPLACE, negative-ID, migration sequence, foreign-key, and failure/retry cases.
 - No independent human reviewer report exists.
-- The all-events-deleted AUTOINCREMENT fixture is not yet present in the current migration test suite; add it before external review.
+- The all-events-deleted AUTOINCREMENT regression test was added after the initial evidence snapshot in commit `39e64d00975eb7ddcc696179f72f883ca3f05194`; it remains unverified until exact-head CI completes.
 - No final all-checks evidence exists for a head updated to the current `main` commit.
 - No deployment, production data change, or restore/backup drill is part of this evidence packet.
 
@@ -117,7 +118,7 @@ The Cloudflare Control Plane Tests run completed successfully and included Worke
 | D1-05 | Append without explicit ID after existing event ID `-1` | Append succeeds with a new generated ID | SQLite test + CI PASS |
 | D1-06 | Explicit replace attempt against event ID `-1` | Rejected; original row unchanged | SQLite test + CI PASS |
 | D1-07 | Upgrade a legacy schema with a deleted highest allocated ID | Next generated ID is greater than the prior high-water mark | SQLite test + CI PASS |
-| D1-07b | Upgrade a legacy schema after every event row has been deleted but sqlite_sequence retains a high-water mark | Next generated ID remains greater than the retained historical high-water mark | NOT VERIFIED; add explicit fixture |
+| D1-07b | Upgrade a legacy schema after every event row has been deleted but sqlite_sequence retains a high-water mark | Next generated ID remains greater than the retained historical high-water mark | Regression test added in commit 39e64d0; exact-head CI pending |
 | D1-08 | Upgrade preserves every event column | Exact before/after row equality across all seven columns | SQLite test + CI PASS |
 | D1-09 | Delete a parent build that has events | FK `RESTRICT` failure; event rows remain | SQLite test + CI PASS |
 | D1-10 | Foreign-key integrity after migration | `PRAGMA foreign_key_check` returns no violations | SQLite test + CI PASS |
