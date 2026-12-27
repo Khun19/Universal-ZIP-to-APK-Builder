@@ -102,6 +102,7 @@ The Cloudflare Control Plane Tests run completed successfully and included Worke
 - No migration has been applied to the development or production D1 database for this PR.
 - No D1-native reproduction has been recorded for the REPLACE, negative-ID, migration sequence, foreign-key, and failure/retry cases.
 - No independent human reviewer report exists.
+- The all-events-deleted AUTOINCREMENT fixture is not yet present in the current migration test suite; add it before external review.
 - No final all-checks evidence exists for a head updated to the current `main` commit.
 - No deployment, production data change, or restore/backup drill is part of this evidence packet.
 
@@ -116,6 +117,7 @@ The Cloudflare Control Plane Tests run completed successfully and included Worke
 | D1-05 | Append without explicit ID after existing event ID `-1` | Append succeeds with a new generated ID | SQLite test + CI PASS |
 | D1-06 | Explicit replace attempt against event ID `-1` | Rejected; original row unchanged | SQLite test + CI PASS |
 | D1-07 | Upgrade a legacy schema with a deleted highest allocated ID | Next generated ID is greater than the prior high-water mark | SQLite test + CI PASS |
+| D1-07b | Upgrade a legacy schema after every event row has been deleted but sqlite_sequence retains a high-water mark | Next generated ID remains greater than the retained historical high-water mark | NOT VERIFIED; add explicit fixture |
 | D1-08 | Upgrade preserves every event column | Exact before/after row equality across all seven columns | SQLite test + CI PASS |
 | D1-09 | Delete a parent build that has events | FK `RESTRICT` failure; event rows remain | SQLite test + CI PASS |
 | D1-10 | Foreign-key integrity after migration | `PRAGMA foreign_key_check` returns no violations | SQLite test + CI PASS |
@@ -176,8 +178,9 @@ Preferred order:
 1. Ask OSTIF to reconsider or advise on future eligibility when RZ Builder has stronger adoption, downstream use, or critical-infrastructure relevance. Keep the correspondence open; do not imply OSTIF accepted the engagement.
 2. Explore OpenSSF self-assessment resources and public security tooling as preparation, not as substitutes for manual review.
 3. Seek a qualified volunteer reviewer through reputable open-source security communities, with a narrowly scoped request and public deliverables.
-4. Consider a funded review program only where the project's mission and eligibility genuinely fit.
-5. Consider a commercial reviewer only after receiving a written scope, named reviewer credentials, deliverables, schedule, confidentiality/disclosure terms, and fixed or capped cost.
+4. Prepare for the Alpha-Omega Q1 2027 grant intake (January 1–31, 2027) only if RZ Builder can substantiate OSI-approved licensing, meaningful ecosystem/security impact, and measurable outcomes. It is a possible funding path, not an audit commitment or likely award; Alpha-Omega prioritizes security impact to the open-source ecosystem.
+5. Treat the Open Technology Fund (OTF) Security Lab as out of scope unless RZ Builder develops a demonstrable internet-freedom use case; its published remit is internet-freedom tools, not general-purpose build platforms.
+6. Consider a commercial reviewer only after receiving a written scope, named reviewer credentials, deliverables, schedule, confidentiality/disclosure terms, and fixed or capped cost.
 
 **No paid engagement, invoice, contract, sponsorship commitment, or database/deployment action is authorized by this packet.** Any proposed cost must be presented to the project maintainer for explicit approval before acceptance.
 
