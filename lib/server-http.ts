@@ -197,7 +197,9 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
             const strategy = determineBuildStrategy(analysis);
             const uploadedName =
               typeof uploadedFile.originalFilename === 'string'
-                ? uploadedFile.originalFilename.replace(/\\.zip$/i, '')
+                ? (uploadedFile.originalFilename.toLowerCase().endsWith('.zip')
+                  ? uploadedFile.originalFilename.slice(0, -4)
+                  : uploadedFile.originalFilename)
                 : 'GeneratedApp';
             const result = await executeBuildJob(workspaceDir, strategy, uploadedName);
 
