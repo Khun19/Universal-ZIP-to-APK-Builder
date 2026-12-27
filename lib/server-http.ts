@@ -146,11 +146,12 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 
   // 3. ZIP Upload လက်ခံမည့်အပိုင်း
   if (req.method === 'POST' && req.url === '/api/upload-zip') {
-    // Keep upload temporaries in a dedicated directory owned by this server.
-    // Cleanup below reconstructs the target from this fixed directory and the
-    // generated basename, rather than deleting an arbitrary path value.
-    const uploadTempDir = path.resolve(process.cwd(), '.workspace', '.uploads');
-    fs.mkdirSync(uploadTempDir, { recursive: true });
+    // Isolate each multipart request so concurrent uploads cannot share or
+    // delete one another's temporary files.
+    const uploadTempRoot = path.resolve(process.cwd(), '.workspace', '.uploads');
+    const uploadTempDir = path.join(uploadTempRoot, randomUUID());
+    fs.mkdirSync(uploadTempRoot, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(uploadTempDir, { mode: 0o700 });
     const form = formidable({
       uploadDir: uploadTempDir,
       maxFileSize: 50 * 1024 * 1024,
@@ -158,96 +159,87 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     });
 
     form.parse(req, async (err, fields, files) => {
-      if (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Upload failed', details: err.message }));
-        return;
-      }
-
-      const uploadedFile = Array.isArray(files.file) ? files.file[0] : files.file;
-      if (!uploadedFile) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'No zip file provided.' }));
-        return;
-      }
-
-      const buildId = `zip-build-${randomUUID()}`;
-      const workspaceDir = path.join(process.cwd(), '.workspace', buildId);
+      let workspaceDir: string | undefined;
       let responseStatus = 500;
-      let responseBody: Record<string, unknown> = { error: 'Server Error' };
+      let responseBody: Record<string, unknown> = { error: 'Server Error', code: 'BUILD_REQUEST_FAILED' };
       try {
-        // Reject production uploads before extracting or executing untrusted archive content.
-        await assertProductionSandboxAvailable();
-        console.log(`\n📦 [${buildId}] Extracting...`);
-        const filePaths = await (await import('./security/src/index.ts')).safeExtract(uploadedFile.filepath, workspaceDir);
-        // Read only the root manifest through a fixed, workspace-owned path.
-        // Archive entry names are untrusted input and must not be used in filesystem joins.
-        const parsedPackageJson: unknown = filePaths.includes('package.json')
-          ? JSON.parse(fs.readFileSync(path.join(workspaceDir, 'package.json'), 'utf8'))
-          : {};
-        const packageJson = parsedPackageJson && typeof parsedPackageJson === 'object' && !Array.isArray(parsedPackageJson)
-          ? parsedPackageJson as Record<string, unknown>
-          : {};
-
-        console.log(`🚀 Building APK...`);
-        const analysis = analyzeProjectFiles(filePaths, packageJson);
-        if (analysis.projectType === 'Unknown') {
-          throw new Error('Unable to determine project type');
-        }
-
-        const strategy = determineBuildStrategy(analysis);
-        const uploadedName =
-          typeof uploadedFile.originalFilename === 'string'
-            ? uploadedFile.originalFilename.replace(/\.zip$/i, '')
-            : 'GeneratedApp';
-        const result = await executeBuildJob(
-          workspaceDir,
-          strategy,
-          uploadedName,
-        );
-
-        if (result.success) {
-          responseStatus = 200;
-          responseBody = {
-            message: 'APK Build Successful',
-            buildId,
-            apkPath: result.outputPath,
-          };
+        if (err) {
+          responseStatus = 400;
+          responseBody = { error: 'Upload failed', code: 'UPLOAD_FAILED' };
         } else {
-          fs.rmSync(workspaceDir, { recursive: true, force: true });
-          responseStatus = 500;
-          responseBody = { error: 'APK Build Failed', logs: result.logs };
+          const uploadedFile = Array.isArray(files.file) ? files.file[0] : files.file;
+          if (!uploadedFile) {
+            responseStatus = 400;
+            responseBody = { error: 'No ZIP file provided', code: 'ZIP_FILE_REQUIRED' };
+          } else {
+            const buildId = `zip-build-${randomUUID()}`;
+            workspaceDir = path.join(process.cwd(), '.workspace', buildId);
+
+            // Reject production uploads before extracting or executing untrusted archive content.
+            await assertProductionSandboxAvailable();
+            console.log(`\\n📦 [${buildId}] Extracting...`);
+            const filePaths = await (await import('./security/src/index.ts')).safeExtract(uploadedFile.filepath, workspaceDir);
+            // Read only the root manifest through a fixed, workspace-owned path.
+            // Archive entry names are untrusted input and must not be used in filesystem joins.
+            const parsedPackageJson: unknown = filePaths.includes('package.json')
+              ? JSON.parse(fs.readFileSync(path.join(workspaceDir, 'package.json'), 'utf8'))
+              : {};
+            const packageJson = parsedPackageJson && typeof parsedPackageJson === 'object' && !Array.isArray(parsedPackageJson)
+              ? parsedPackageJson as Record<string, unknown>
+              : {};
+
+            console.log('🚀 Building APK...');
+            const analysis = analyzeProjectFiles(filePaths, packageJson);
+            if (analysis.projectType === 'Unknown') {
+              throw new Error('Unable to determine project type');
+            }
+
+            const strategy = determineBuildStrategy(analysis);
+            const uploadedName =
+              typeof uploadedFile.originalFilename === 'string'
+                ? uploadedFile.originalFilename.replace(/\\.zip$/i, '')
+                : 'GeneratedApp';
+            const result = await executeBuildJob(workspaceDir, strategy, uploadedName);
+
+            if (result.success) {
+              responseStatus = 200;
+              responseBody = {
+                message: 'APK Build Successful',
+                buildId,
+                apkPath: result.outputPath,
+              };
+            } else {
+              fs.rmSync(workspaceDir, { recursive: true, force: true });
+              responseStatus = 500;
+              responseBody = { error: 'APK Build Failed', code: 'APK_BUILD_FAILED', logs: result.logs };
+            }
+          }
         }
       } catch (error: any) {
-        fs.rmSync(workspaceDir, { recursive: true, force: true });
+        if (workspaceDir) {
+          fs.rmSync(workspaceDir, { recursive: true, force: true });
+        }
         responseStatus = 500;
         const errorCode = (error as { code?: unknown })?.code;
         responseBody = errorCode === 'RZ_SANDBOX_UNAVAILABLE'
           ? { error: 'Production build blocked', code: 'RZ_SANDBOX_UNAVAILABLE' }
           : { error: 'Server Error', code: 'BUILD_REQUEST_FAILED' };
       } finally {
-        const uploadTempPath = path.resolve(
-          uploadTempDir,
-          path.basename(uploadedFile.filepath),
-        );
-        if (path.dirname(uploadTempPath) === uploadTempDir) {
-          try {
-            fs.rmSync(uploadTempPath, { force: true });
-          } catch (cleanupError: any) {
-            // Do not report success or a completed rejection until upload cleanup has finished.
-            responseStatus = 500;
-            responseBody = {
-              error: 'Upload Cleanup Failed',
-              code: 'UPLOAD_CLEANUP_FAILED',
-            };
-          }
+        try {
+          // Removing the request-owned directory also cleans partial uploads
+          // left behind when multipart parsing fails or no ZIP field is present.
+          fs.rmSync(uploadTempDir, { recursive: true, force: true });
+        } catch {
+          responseStatus = 500;
+          responseBody = { error: 'Upload Cleanup Failed', code: 'UPLOAD_CLEANUP_FAILED' };
         }
       }
 
-      // Send the response only after the uploaded ZIP has been removed.
+      // Send the response only after the request-owned upload directory is gone.
       res.writeHead(responseStatus, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(responseBody));
     });
+
   } else {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Not Found');
