@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import AdmZip from "adm-zip";
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { request as httpRequest } from "node:http";
 import * as fs from "node:fs";
 import { createServer as createNetServer } from "node:net";
 
@@ -85,6 +87,51 @@ function uploadTempFiles(): string[] {
     : [];
 }
 
+function startStreamingUpload(baseUrl: string, name: string): {
+  finish: () => void;
+  response: Promise<{ status: number; body: any }>;
+} {
+  const url = new URL(baseUrl);
+  const boundary = `----rz-${randomUUID()}`;
+  const request = httpRequest({
+    hostname: url.hostname,
+    port: Number(url.port),
+    path: "/api/upload-zip",
+    method: "POST",
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+  });
+  const response = new Promise<{ status: number; body: any }>((resolve, reject) => {
+    request.once("error", reject);
+    request.once("response", (incoming) => {
+      const chunks: Buffer[] = [];
+      incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+      incoming.once("error", reject);
+      incoming.once("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        resolve({ status: incoming.statusCode ?? 0, body: JSON.parse(raw) });
+      });
+    });
+  });
+  request.write(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/zip\r\n\r\n`,
+  );
+  request.write("partial upload");
+  return {
+    finish: () => request.end(`\r\n--${boundary}--\r\n`),
+    response,
+  };
+}
+
+async function waitForUploadDirectories(count: number): Promise<string[]> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const directories = uploadTempFiles();
+    if (directories.length === count) return directories;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Expected ${count} active upload directories, found ${uploadTempFiles().length}`);
+}
+
 test("HTTP /api/upload-zip blocks safe ZIPs before extraction when the sandbox supervisor is unavailable", {
   skip: !enabled,
   timeout: 150_000,
@@ -111,6 +158,36 @@ test("HTTP /api/upload-zip blocks safe ZIPs before extraction when the sandbox s
     assert.equal(emptyResponse.status, 400);
     assert.equal((await emptyResponse.json()).code, "ZIP_FILE_REQUIRED");
     assert.deepEqual(uploadTempFiles(), [], "request without a ZIP must remove its private temporary directory");
+
+
+    const malformedBoundary = `----rz-malformed-${randomUUID()}`;
+    const malformedResponse = await fetch(baseUrl + "/api/upload-zip", {
+      method: "POST",
+      headers: { "content-type": `multipart/form-data; boundary=${malformedBoundary}` },
+      body: `--${malformedBoundary}\r\nContent-Disposition: form-data; name="file"; filename="broken.zip"\r\nContent-Type: application/zip\r\n\r\ntruncated`,
+      signal: AbortSignal.timeout(30_000),
+    });
+    assert.equal(malformedResponse.status, 400);
+    assert.equal((await malformedResponse.json()).code, "UPLOAD_FAILED");
+    assert.deepEqual(uploadTempFiles(), [], "multipart parser errors must remove the complete request-owned directory");
+
+    const concurrentUploads = [
+      startStreamingUpload(baseUrl, "concurrent-a.zip"),
+      startStreamingUpload(baseUrl, "concurrent-b.zip"),
+    ];
+    const activeDirectories = await waitForUploadDirectories(2);
+    for (const directory of activeDirectories) {
+      const mode = fs.statSync(`.workspace/.uploads/${directory}`).mode & 0o777;
+      assert.equal(mode, 0o700, "each active upload directory must be owner-only");
+    }
+    concurrentUploads.forEach((upload) => upload.finish());
+    const concurrentResults = await Promise.all(concurrentUploads.map((upload) => upload.response));
+    for (const result of concurrentResults) {
+      assert.equal(result.status, 500);
+      assert.equal(result.body?.code, "RZ_SANDBOX_UNAVAILABLE");
+    }
+    assert.deepEqual(uploadTempFiles(), [], "concurrent requests must each clean only their own upload directory");
+    assert.deepEqual(workspaceBuildIds(), before, "concurrent rejected uploads must not create build workspaces");
 
     const zip = new AdmZip();
     zip.addFile("package.json", Buffer.from(JSON.stringify({
