@@ -149,6 +149,10 @@ test("HTTP /api/upload-zip blocks safe ZIPs before extraction when the sandbox s
   const before = workspaceBuildIds();
   try {
     await waitForServer(server, baseUrl);
+    const uploadTempRoot = ".workspace/.uploads";
+    fs.mkdirSync(uploadTempRoot, { recursive: true, mode: 0o700 });
+    // Simulate an upgrade with a pre-existing, permissive upload root.
+    fs.chmodSync(uploadTempRoot, 0o777);
     const emptyForm = new FormData();
     const emptyResponse = await fetch(baseUrl + "/api/upload-zip", {
       method: "POST",
@@ -157,6 +161,7 @@ test("HTTP /api/upload-zip blocks safe ZIPs before extraction when the sandbox s
     });
     assert.equal(emptyResponse.status, 400);
     assert.equal((await emptyResponse.json()).code, "ZIP_FILE_REQUIRED");
+    assert.equal(fs.statSync(uploadTempRoot).mode & 0o777, 0o700, "an existing upload root must be tightened to owner-only");
     assert.deepEqual(uploadTempFiles(), [], "request without a ZIP must remove its private temporary directory");
 
 
@@ -168,8 +173,8 @@ test("HTTP /api/upload-zip blocks safe ZIPs before extraction when the sandbox s
       signal: AbortSignal.timeout(30_000),
     });
     assert.equal(malformedResponse.status, 400);
+    assert.deepEqual(uploadTempFiles(), [], "multipart parser errors must clean the request directory before response headers arrive");
     assert.equal((await malformedResponse.json()).code, "UPLOAD_FAILED");
-    assert.deepEqual(uploadTempFiles(), [], "multipart parser errors must remove the complete request-owned directory");
 
     const concurrentUploads = [
       startStreamingUpload(baseUrl, "concurrent-a.zip"),
