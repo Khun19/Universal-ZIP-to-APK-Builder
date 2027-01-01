@@ -150,14 +150,21 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     // delete one another's temporary files.
     const uploadTempRoot = path.resolve(process.cwd(), '.workspace', '.uploads');
     const uploadTempDir = path.join(uploadTempRoot, randomUUID());
-    fs.mkdirSync(uploadTempRoot, { recursive: true, mode: 0o700 });
-    const uploadTempRootStat = fs.lstatSync(uploadTempRoot);
-    if (!uploadTempRootStat.isDirectory() || uploadTempRootStat.isSymbolicLink()) {
-      throw new Error('Upload temporary root must be a real directory');
+    try {
+      fs.mkdirSync(uploadTempRoot, { recursive: true, mode: 0o700 });
+      const uploadTempRootStat = fs.lstatSync(uploadTempRoot);
+      if (!uploadTempRootStat.isDirectory() || uploadTempRootStat.isSymbolicLink()) {
+        throw new Error('Upload temporary root must be a real directory');
+      }
+      // mkdir's mode is ignored when the root already exists; tighten legacy roots too.
+      fs.chmodSync(uploadTempRoot, 0o700);
+      fs.mkdirSync(uploadTempDir, { mode: 0o700 });
+    } catch {
+      // Unsafe or unavailable upload storage must fail this request, not crash the server.
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Upload storage unavailable', code: 'UPLOAD_STORAGE_UNAVAILABLE' }));
+      return;
     }
-    // mkdir's mode is ignored when the root already exists; tighten legacy roots too.
-    fs.chmodSync(uploadTempRoot, 0o700);
-    fs.mkdirSync(uploadTempDir, { mode: 0o700 });
     const form = formidable({
       uploadDir: uploadTempDir,
       maxFileSize: 50 * 1024 * 1024,
