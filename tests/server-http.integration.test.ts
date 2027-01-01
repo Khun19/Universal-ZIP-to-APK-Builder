@@ -220,6 +220,27 @@ test("HTTP /api/upload-zip blocks safe ZIPs before extraction when the sandbox s
       before,
       "rejected safe ZIP must not create a build workspace or partial output",
     );
+
+    // A pre-existing symlink at the upload root must reject only this request.
+    const symlinkTarget = fs.mkdtempSync(`${process.cwd()}/.workspace-upload-root-target-`);
+    try {
+      fs.rmSync(uploadTempRoot, { recursive: true, force: true });
+      fs.symlinkSync(symlinkTarget, uploadTempRoot, "dir");
+      const symlinkResponse = await fetch(baseUrl + "/api/upload-zip", {
+        method: "POST",
+        body: new FormData(),
+        signal: AbortSignal.timeout(30_000),
+      });
+      assert.equal(symlinkResponse.status, 500);
+      assert.equal((await symlinkResponse.json()).code, "UPLOAD_STORAGE_UNAVAILABLE");
+      assert.equal(fs.lstatSync(uploadTempRoot).isSymbolicLink(), true, "the unsafe upload-root symlink must not be followed or replaced");
+      assert.deepEqual(fs.readdirSync(symlinkTarget), [], "no upload files may be written through the unsafe symlink");
+      const healthResponse = await fetch(baseUrl + "/api/templates");
+      assert.equal(healthResponse.status, 200, "unsafe upload-root setup must not terminate the HTTP server");
+    } finally {
+      fs.rmSync(uploadTempRoot, { force: true });
+      fs.rmSync(symlinkTarget, { recursive: true, force: true });
+    }
   } finally {
     await stopServer(server);
   }
